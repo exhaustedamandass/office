@@ -1,0 +1,7 @@
+.venv/
+bin/
+out/
+__pycache__/
+mutants/
+.mutmut-cache
+.claude/settings.local.json

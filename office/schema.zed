@@ -1,0 +1,27 @@
+use expiration
+
+definition person {}
+
+definition company {
+  relation employee: person
+  permission active = employee
+}
+
+definition department {
+  relation member: person
+  relation manager: person
+  relation cover: person with expiration
+  permission staff = member + manager
+  permission approver = manager + cover
+}
+
+definition document {
+  relation dept: department
+  permission read = dept->staff
+}
+
+definition payment {
+  relation dept: department
+  relation preparer: person
+  permission approve = dept->approver - preparer
+}

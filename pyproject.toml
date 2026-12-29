@@ -1,0 +1,22 @@
+[project]
+name = "office"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["pyjwt[crypto]>=2.10"]
+
+[dependency-groups]
+dev = [
+    "mutmut>=3.10.0",
+    "pytest>=8",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+norecursedirs = ["mutants"]
+
+[tool.mutmut]
+source_paths = ["office/policy.py"]
+also_copy = ["office/", "bin/"]
+runner = "python -m pytest -x -q tests/test_mutation.py"
+pytest_add_cli_args_test_selection = ["tests/test_mutation.py"]
