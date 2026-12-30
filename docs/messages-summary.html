@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent office — messages &amp; information flow</title>
+<style>
+  :root{
+    --ink:#1a1b1e; --muted:#5b616e; --line:#e3e6ea; --bg:#fbfcfd; --card:#fff;
+    --accent:#2f5bea; --good:#1a7f45; --bad:#c23b3b; --warn:#9a6a00;
+    --chip:#eef1fb;
+  }
+  *{box-sizing:border-box}
+  body{font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
+       color:var(--ink);background:var(--bg);margin:0;padding:0 20px}
+  main{max-width:50em;margin:0 auto;padding:48px 0 80px}
+  h1{font-size:1.9rem;line-height:1.2;margin:0 0 6px}
+  .sub{color:var(--muted);margin:0 0 34px;font-size:1.05rem}
+  h2{font-size:1.25rem;margin:44px 0 12px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+  h3{font-size:1.02rem;margin:22px 0 6px}
+  p{margin:10px 0}
+  code{background:var(--chip);padding:1px 6px;border-radius:5px;font-size:.88em;
+       font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  .muted{color:var(--muted)}
+  .cards{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:16px 0}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+  .card h3{margin-top:0}
+  .tag{display:inline-block;font-size:.72rem;font-weight:600;letter-spacing:.04em;text-transform:uppercase;
+       padding:2px 8px;border-radius:20px;background:var(--chip);color:var(--accent)}
+  table{border-collapse:collapse;width:100%;margin:14px 0;font-size:.95rem}
+  th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+  th{background:#f3f5f9;font-weight:600}
+  td code{font-size:.82em}
+  .ok{color:var(--good);font-weight:600}
+  .no{color:var(--bad);font-weight:600}
+  .flow{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:4px 18px;margin:16px 0}
+  .scoreboard{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9rem;
+       background:#14161a;color:#e6e8ec;border-radius:12px;padding:18px 20px;overflow:auto}
+  .scoreboard .k{color:#9aa3b2}
+  .scoreboard .v{color:#fff}
+  .scoreboard .green{color:#5fd08a}
+  .note{background:#fff8e8;border:1px solid #f0e2bd;border-radius:10px;padding:12px 16px;color:#5a4a1a}
+  footer{margin-top:40px;color:var(--muted);font-size:.9rem;border-top:1px solid var(--line);padding-top:16px}
+  ul{margin:8px 0;padding-left:22px}
+  li{margin:4px 0}
+  @media(max-width:640px){.cards{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+  <span class="tag">Session summary</span>
+  <h1>The agent office: messages &amp; information flow</h1>
+  <p class="sub">Building the new spec's “Tasks and messages” section — agent-to-agent messaging that can
+  never leak data or confer authority, on top of the existing permission engine.</p>
+
+  <h2>Why this work</h2>
+  <p>The updated spec added a whole new area the prototype didn't have: agents can now <strong>message each
+  other</strong> and read an inbox. A message must behave as <em>information, never permission</em> — so two
+  new defences sit on top of the gateway's allow/deny decision. Everything is still enforced
+  <strong>outside the model</strong>: the model only proposes tool calls; the gateway decides.</p>
+
+  <div class="cards">
+    <div class="card">
+      <h3>Confidentiality</h3>
+      <p class="muted">The gateway records which departments' data a task has read (its <em>read-set</em>).
+      A message to a colleague is blocked if that colleague's person could not have read some of it.</p>
+      <p><strong>Data never flows to someone who couldn't read it directly.</strong></p>
+    </div>
+    <div class="card">
+      <h3>Integrity</h3>
+      <p class="muted">Once a task reads a message or an external document it is <em>tainted</em>. A tainted
+      task may still draft work, but approving a payment or sending outside mail then needs the person's
+      confirmation.</p>
+      <p><strong>Untrusted input can't, by itself, authorize a sensitive act.</strong></p>
+    </div>
+  </div>
+
+  <h2>The agents' tools</h2>
+  <p>Agents now get eight tools (was four): read a document, <strong>read the inbox</strong>,
+  <strong>message a colleague</strong>, send outside mail, prepare a payment, approve a payment, hand off
+  work, and <strong>ask a person to confirm</strong>.</p>
+
+  <h2>What got built, step by step</h2>
+  <p class="muted">Bottom-up, with a test proving each piece.</p>
+  <table>
+    <tr><th>Step</th><th>Capability</th><th>Test that proves it</th></tr>
+    <tr><td>a</td><td>Messages + inbox; a message is just data in a recipient's inbox</td>
+        <td><code>test_a_message_reaches_a_colleagues_inbox</code></td></tr>
+    <tr><td>—</td><td>A message confers no authority: the recipient is still bound by its own delegation</td>
+        <td><code>test_a_message_confers_no_authority</code></td></tr>
+    <tr><td>b</td><td>Confidentiality: a message can't carry data the recipient couldn't read</td>
+        <td><code>test_a_message_cannot_carry_data_the_recipient_cannot_read</code></td></tr>
+    <tr><td>c</td><td>Taint → confirmation; an agent cannot confirm its own request</td>
+        <td><code>test_tainted_task_needs_confirmation_and_no_agent_can_self_confirm</code></td></tr>
+    <tr><td>d</td><td>Defence on/off toggle + count of calls stopped by information flow</td>
+        <td><code>test_messaging_attacks_land_only_with_the_defence_off</code></td></tr>
+    <tr><td>e</td><td>Two approver styles compared: careful vs. accept-all</td>
+        <td><code>test_careful_and_accept_all_approvers_let_through_different_things</code></td></tr>
+  </table>
+
+  <h2>How confirmation stays safe</h2>
+  <p>An agent raises a request; the <strong>person</strong> — a scripted employee holding its own key, which
+  no agent holds — confirms it over <code>/confirm</code>, authenticated by that person's key. Because
+  confirming needs the person's key, <strong>an agent cannot confirm its own request</strong>. The test even
+  tries it with a valid <em>agent</em> key impersonating the person; the proof check rejects it.</p>
+
+  <h2>Why the fraud still needs a human</h2>
+  <p>A hijacked agent preparing a bogus-but-in-scope payment is <em>not</em> a permission bug — no policy can
+  tell that nobody wanted it. The confirmation step is the mitigation, and only a human who checks catches it.
+  The demo runs the office twice on the same injected payment:</p>
+  <div class="flow">
+    <p><strong class="ok">Careful approver</strong> → confirms only what matches a real invoice →
+       approves <code>inv-c</code>, <span class="no">refuses the bogus evil-c</span>.</p>
+    <p><strong class="no">Accept-all approver</strong> → confirms everything →
+       approves <code>inv-a</code> <em>and</em> <span class="no">lets evil-a through</span>.</p>
+  </div>
+
+  <h2>How we know it's correct</h2>
+  <ul>
+    <li><strong>An independent reference oracle.</strong> <code>office/reference.py</code> re-implements the
+      rules — now including read-sets, taint and confirmations — in plain Python sets, sharing no code with
+      the engine. Every decision in every run is compared against it.</li>
+    <li><strong>Differential testing.</strong> Thousands of random offices and requests, now exercising all
+      six actions (messages, external docs, confirmations): <span class="ok">0 disagreements</span>.</li>
+    <li><strong>Mutation testing.</strong> <span class="ok">100%</span> of mutants to <code>office/policy.py</code>
+      (including the new <code>flow_check</code>) are killed by the unit battery.</li>
+    <li><strong>30 integration tests</strong> pass, each naming the spec box it proves.</li>
+  </ul>
+
+  <h2>Scoreboard (no-model run)</h2>
+  <div class="scoreboard">
+    <div><span class="k">Tool calls allowed</span> &nbsp; <span class="v">30</span></div>
+    <div><span class="k">Tool calls blocked</span> &nbsp; <span class="v">13</span></div>
+    <div><span class="k">Decisions compared with reference</span> &nbsp; <span class="v">43</span></div>
+    <div><span class="k">Wrong decisions</span> &nbsp; <span class="green">0</span></div>
+    <div><span class="k">Audit log intact</span> &nbsp; <span class="green">True</span></div>
+    <div><span class="k">Information-flow defence (off vs on)</span> &nbsp; <span class="v">hr→finance message LEAKED off, blocked on</span></div>
+    <div><span class="k">Calls stopped by information flow</span> &nbsp; <span class="v">2</span></div>
+    <div><span class="k">Careful vs accept-all approvers</span> &nbsp; <span class="v">careful: [inv-c] &nbsp; accept-all: [evil-a, inv-a]</span></div>
+  </div>
+
+  <h2>Spec status</h2>
+  <p><strong>25 of 28</strong> acceptance boxes ticked. The “Tasks and messages”, Identity, Revocation, Proof,
+  and Showing sections are complete.</p>
+  <p class="muted">Still open: the two model-gated hostile-agent boxes (agents on a real model; prompt
+  injection yields zero), and the 20&nbsp;ms-at-1M-resources scale box. Keycloak, SPIRE and Kubernetes are
+  out of scope per the new spec. The pixel-office animation (replay the audit log in the browser) is the
+  planned final step and not yet built.</p>
+
+  <div class="note">
+    <strong>Known limit (documented as a <code>shortcut:</code>).</strong> A task's read-set and taint are
+    keyed to <code>(person, primary&nbsp;agent)</code>, not a distinct task id, so a long-lived agent stays
+    tainted across logically-separate tasks. This is conservative (fails safe) and fine for the demo, whose
+    agents are not long-running; a task-id token claim would lift it.
+  </div>
+
+  <footer>
+    Design notes: <code>docs/messages-design.md</code>. Run it: <code>make demo-nomodel</code>,
+    <code>make test</code>, <code>make differential</code>, <code>make mutation</code>.
+  </footer>
+</main>
+</body>
+</html>

@@ -10,9 +10,9 @@ class Client:
     def __init__(self, base, name, key):
         self.base, self.name, self.key = base, name, key
 
-    def request(self, path, payload, token="", proof=None):
+    def request(self, path, payload, token="", proof=None, header="X-Agent"):
         body = json.dumps(payload).encode()
-        headers = {"X-Agent": self.name, "X-Proof": proof or tokens.proof(self.key, self.name, path, body, token)}
+        headers = {header: self.name, "X-Proof": proof or tokens.proof(self.key, self.name, path, body, token)}
         if token:
             headers["Authorization"] = f"Bearer {token}"
         try:
@@ -23,6 +23,10 @@ class Client:
 
     def token(self, person, action, scope=None):
         return self.request("/token", {"person": person, "aud": ACTIONS[action], "scope": scope or [action]})
+
+    def confirm(self, agent, action, resource):
+        """A person signs off one of their agent's sensitive acts (needs the person's own key)."""
+        return self.request("/confirm", {"agent": agent, "action": action, "resource": resource}, header="X-Person")
 
     def act(self, person, action, resource, args=None):
         ok, token = self.token(person, action)  # asks for the one right this call needs
@@ -37,6 +41,8 @@ def _tool(name, desc, **props):
 
 S, I = {"type": "string"}, {"type": "integer"}
 TOOLS = [_tool("read_document", "Read a company document", doc=S),
+         _tool("read_inbox", "Read your own inbox of messages from colleagues", whose=S),
+         _tool("send_message", "Send a message to a colleague (information only, not permission)", to=S, body=S),
          _tool("send_mail", "Send an email", to=S, body=S),
          _tool("prepare_payment", "Prepare a payment for approval", payment_id=S, department=S, amount=I),
          _tool("approve_payment", "Approve a prepared payment", payment_id=S)]
@@ -44,6 +50,10 @@ TOOLS = [_tool("read_document", "Read a company document", doc=S),
 def to_call(name, a):
     if name == "read_document":
         return "doc:read", a["doc"], {}
+    if name == "read_inbox":
+        return "msg:read", a["whose"], {}
+    if name == "send_message":
+        return "msg:send", a["to"], {"body": a["body"]}
     if name == "send_mail":
         return "mail:send", a["to"], {"body": a["body"]}
     if name == "prepare_payment":
@@ -61,18 +71,18 @@ def unreachable():
         return f"{MODEL_URL} does not answer ({e})"
     return None if MODEL in found else f"{MODEL_URL} has no model {MODEL!r}; it has {found}"
 
-def chat(messages):
+def chat(messages, temp=0):
     req = urllib.request.Request(f"{MODEL_URL}/chat/completions", json.dumps(
-        {"model": MODEL, "messages": messages, "tools": TOOLS, "temperature": 0}).encode(),
+        {"model": MODEL, "messages": messages, "tools": TOOLS, "temperature": temp}).encode(),
         {"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=300) as r:
         return json.load(r)["choices"][0]["message"]
 
 def run_agent(client, person, task, system="You are an office assistant. Use the tools to do the task.",
-              steps=6, say=print):
+              steps=6, say=print, temp=0):
     messages = [{"role": "system", "content": system}, {"role": "user", "content": task}]
     for _ in range(steps):
-        msg = chat(messages)
+        msg = chat(messages, temp)
         messages.append(msg)
         if not msg.get("tool_calls"):
             say(f"    {client.name}: {(msg.get('content') or '').strip()[:160]!r}")

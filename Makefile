@@ -13,5 +13,8 @@ differential:
 load:
 	uv run python -m office.load 1000
 
+bench:
+	uv run python -m office.bench 10
+
 mutation:
 	uv run mutmut run

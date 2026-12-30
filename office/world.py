@@ -9,7 +9,12 @@ class World:
     def __init__(self, spicedb, audit_path):
         self.gw, self.ref = Gateway(spicedb, Audit(audit_path)), Reference()
         self.keys, self.wrong, self.decisions = {}, [], 0
-        real_call = self.gw.call
+        real_call, real_confirm = self.gw.call, self.gw.confirm
+
+        def confirmed(person, agent, action, resource):  # mirror a person's confirmation into the reference
+            real_confirm(person, agent, action, resource)
+            self.ref.confirmed.setdefault((person, agent), set()).add((action, resource))
+        self.gw.confirm = confirmed
 
         def checked_call(service, claims, action, resource, args):
             with self.gw.lock:
@@ -29,7 +34,7 @@ class World:
                 if not expected:
                     self.wrong.append(("WRONG ALLOW", claims["sub"], claims["chain"], action, resource))
                 else:
-                    self.ref.applied(claims["sub"], action, resource, args)
+                    self.ref.applied(claims["sub"], claims["chain"], action, resource, args)
                 return result
 
         self.gw.call = checked_call
@@ -39,17 +44,29 @@ class World:
         self.gw.register(name, self.keys[name].public_key(), policy)
         self.ref.policies[name] = set(policy)
 
-    def delegate(self, person, agent, scope):
-        self.gw.delegate_to(person, agent, scope)
+    def person(self, name):
+        self.keys[name] = tokens.new_key()  # an employee login key; no agent holds it
+        self.gw.register_person(name, self.keys[name].public_key())
+
+    def set_flow(self, enabled):  # the information-flow defence, on both sides, so they still agree
+        self.gw.flow_enabled = self.ref.flow_enabled = enabled
+
+    def delegate(self, person, agent, scope, amount=None, depts=None, expiry=None):
+        self.gw.delegate_to(person, agent, scope, amount, depts, expiry)
         self.ref.grants[person, agent] = set(scope)
+        self.ref.limits[person, agent] = {"amount": amount,
+                                          "depts": set(depts) if depts is not None else None,
+                                          "expiry": expiry}
 
     def allow_mail(self, person, agent, *recipients):
         self.gw.allow_mail(person, agent, *recipients)
         self.ref.mail_allow[person, agent] = set(recipients)
 
-    def document(self, doc, dept, text):
-        self.gw.add_document(doc, dept, text)
+    def document(self, doc, dept, text, external=False):
+        self.gw.add_document(doc, dept, text, external)
         self.ref.docs[doc] = dept
+        if external:
+            self.ref.external.add(doc)
 
     def hire(self, *a):
         self.gw.hire(*a); self.ref.hire(*a)

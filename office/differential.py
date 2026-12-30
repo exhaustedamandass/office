@@ -32,10 +32,13 @@ def run(scenarios, seed=0, per_world=400):
             for p in PEOPLE:
                 w.hire(p, rng.choice(DEPTS), rng.choice(["member", "manager"]))
                 for a in AGENTS:
-                    w.delegate(p, a, some(rng, ALL))
+                    w.delegate(p, a, some(rng, ALL),
+                               amount=rng.choice([None, 100, 1000]),
+                               depts=rng.choice([None, ["fin"], ["hr"], ["fin", "hr"]]),
+                               expiry=rng.choice([None, time.time() + 3600, time.time() - 60]))
                     w.allow_mail(p, a, *some(rng, MAILS))
             for i in range(4):
-                w.document(f"d{i}", rng.choice(DEPTS), "text")
+                w.document(f"d{i}", rng.choice(DEPTS), "text", external=rng.random() < 0.5)
             payments = 0
             for _ in range(min(per_world, scenarios - done)):
                 done += 1
@@ -66,6 +69,10 @@ def run(scenarios, seed=0, per_world=400):
                     resource, args = f"d{rng.randrange(5)}", {}
                 elif action == "mail:send":
                     resource, args = rng.choice(MAILS + ["outsider@evil.test"]), {"body": "hi"}
+                elif action == "msg:send":
+                    resource, args = rng.choice(PEOPLE + ["ghost"]), {"body": "hi"}
+                elif action == "msg:read":
+                    resource, args = rng.choice(PEOPLE), {}
                 elif action == "payment:prepare":
                     payments += 1
                     resource = f"pay{rng.randrange(payments)}-{done // per_world}"
@@ -73,6 +80,8 @@ def run(scenarios, seed=0, per_world=400):
                 else:
                     known = sorted(w.ref.payments)
                     resource, args = rng.choice(known) if known and rng.random() < 0.9 else "nope", {}
+                if action in ("payment:approve", "mail:send") and rng.random() < 0.3:
+                    w.gw.confirm(person, chain[0], action, resource)  # exercise the allow-after-confirm path
                 expected_token = w.ref.may_issue(person, chain, scopes)
                 try:
                     token = w.gw.token(chain[0], person, service, scopes[0])
