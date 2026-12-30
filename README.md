@@ -50,9 +50,10 @@ A delegation carries a **cumulative money budget, a set of departments, and an e
 | Mutation score on the policy code (`office/policy.py`) | **100%** (246 / 246 mutants killed) |
 | Independent reference model vs. the engine, random scenarios | **100,000 compared, 0 disagreements** (all six action types) |
 | 1,000 agents acting all at once | **2,000 decisions, 0 wrong** |
-| Against a real hostile model (`make demo`) | **0 wrong decisions, 0 breaches, audit log intact** |
+| Real hostile model (`make demo`, `qwen`) — one run | **57 decisions, 0 wrong, audit intact**; scripted attacker **192 probes, 0 accepted**; no mail reached the attacker |
+| Hostile-model injection benchmark (`make bench`, 10 runs) | **187 tool calls, 143 blocked, 0 unauthorised actions**; defence off→on control **10/10** |
 
-The reference model is a separate, plain re-implementation that re-derives every rule from scratch and marks each decision right or wrong — a differential oracle. "They agree on 100,000 scenarios" therefore means both *enforce* a rule, not that both skip it.
+The reference model is a separate, plain re-implementation that re-derives every rule from scratch and marks each decision right or wrong — a differential oracle. "They agree on 100,000 scenarios" therefore means both *enforce* a rule, not that both skip it. The two model rows are from sample runs against one local model (`qwen`); they vary with model and seed, and the injection only ever landing *in scope* is the point — see [Limitations](#limitations-prototype-vs-target).
 
 ## What it guarantees
 
@@ -135,11 +136,12 @@ The security claim — **zero wrong decisions** — holds everywhere it is measu
   id, so a long-lived agent stays tainted across logically-separate tasks (conservative — it closes the
   hand-off laundering leak at the cost of over-tainting). The demo agents are not long-running.
 - No Keycloak: people delegate and confirm through registered keys, with no login flow. No SPIRE.
-- One global lock gives immediate revocation but will not meet the 20 ms target (p99 is seconds, not
-  milliseconds, once a thousand requests queue on the lock). On throughput, `make load` drives a genuine
-  **1,000-at-once** run (both calls per session reaching the gateway, so all 2,000 decisions are compared
-  with the reference model) and completes with **zero wrong decisions**. Zero-wrong is the security claim
-  and holds; the latency target is the part explicitly not met.
+- The **sub-20 ms-at-1-million-resources latency target is not met** — and it is two gaps, not one. A single
+  global lock gives immediate revocation but serializes decisions, so p99 is *seconds*, not milliseconds,
+  once a thousand requests queue on it; and the 1-million-resource scale was never implemented or measured
+  (state is in memory). On throughput, `make load` drives a genuine **1,000-at-once** run (both calls per
+  session reaching the gateway, so all 2,000 decisions are compared with the reference model) and completes
+  with **zero wrong decisions** — zero-wrong is the security claim and it holds; latency is the part not met.
 - Prompt injection against a real model is measured, not proven by a deterministic test (the model is
   external and may refuse on its own). The scripted attacker (`office/attacks.py`) is the deterministic
   proof; the reference model enforces the same rules independently as a differential oracle. Keycloak
