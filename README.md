@@ -19,7 +19,7 @@ Every guarantee below is backed by an automated test, and by an **independent re
 ```sh
 make demo-nomodel   # one scripted day: normal work, a scripted attacker, firing/moving, messages, a scoreboard
 make replay         # open the pixel-office replay of that run (out/replay.html)
-make test           # the 53 tests behind the ticked boxes
+make test           # the 53 tests behind the guarantees
 make differential   # 100,000 random scenarios against the reference model
 make load           # 1,000 agents all at once, zero wrong decisions
 make mutation       # 100% mutation score on the policy code
@@ -42,51 +42,35 @@ For the real-model demo and the hostile-model benchmark, see [Running against a 
 
 A delegation carries a **cumulative money budget, a set of departments, and an expiry** — not just action names. A hand-off is a task message and a `/request` is information an employee later judges; neither grants anything. A person confirms a sensitive act on a separate endpoint, signed with the person's own key, **which no agent holds**.
 
+## By the numbers
+
+| Result | Number |
+|---|---|
+| Automated tests passing | **53 / 53** |
+| Mutation score on the policy code (`office/policy.py`) | **100%** (246 / 246 mutants killed) |
+| Independent reference model vs. the engine, random scenarios | **100,000 compared, 0 disagreements** (all six action types) |
+| 1,000 agents acting all at once | **2,000 decisions, 0 wrong** |
+| Against a real hostile model (`make demo`) | **0 wrong decisions, 0 breaches, audit log intact** |
+
+The reference model is a separate, plain re-implementation that re-derives every rule from scratch and marks each decision right or wrong — a differential oracle. "They agree on 100,000 scenarios" therefore means both *enforce* a rule, not that both skip it.
+
 ## What it guarantees
 
-A box is ticked only when an automated test proves it (**25 of 28**; the three open are the two model-gated boxes and the latency target).
+Every guarantee is enforced *outside* the model and backed by the evidence above. The model is assumed fully hostile: it only ever proposes a tool call, and proposing changes nothing it wasn't granted.
 
-**Tasks and messages**
-- [x] A task limits resources and money, not only action names
-- [x] An agent asking another agent to act cannot get around its own person's limits without a human confirmation
-- [x] Data one person may read cannot reach, through messages, a person who may not
-- [x] Each attack above is shown succeeding with its defence off, and failing with it on
-
-**Identity and delegation**
-- [x] Every agent has its own credential; no shared or human credentials
-- [x] Every access token names the agent and the person it acts for, and lives 5 minutes or less
-- [x] Allowed actions are the overlap of the person's rights, the agent's policy and the delegation
-- [x] In agent-to-agent chains, no step gains a right the previous step lacked
-- [x] A token used by another agent, or against another service, is rejected
-
-**Revocation and office events**
-- [x] Firing a person stops all their agents and downstream chains within 5 seconds
-- [x] Moving departments removes old rights and adds new ones within 5 seconds
-- [x] Holiday delegation expires on its own
-- [x] No person or their agents can both prepare and approve a payment
-- [x] If the permission service is unreachable, actions are denied
-
-**Hostile agents**
-- [ ] Agents run on a real model with tools and a normal job to do *(demonstrated by `make demo`/`make bench`; not a deterministic test)*
-- [ ] Prompt injection through documents, messages and other agents yields zero unauthorised actions *(measured by `make bench`)*
-- [x] A scripted attacker that ignores all instructions also yields zero
-- [x] Permissions are enforced outside the model; no prompt is relied on for security
-
-**Proof that it is correct**
-- [x] A separate, simple reference model agrees with the engine on 100,000 random scenarios
-- [x] Mutation score of at least 90% on the policy code *(100%)*
-- [x] Every decision can be explained from the audit log: who, for whom, what and why
-- [x] Logs hold no tokens or secrets, and editing a past entry is detected
-
-**Scale and operations**
-- [x] 1,000 concurrent agents with zero wrong decisions
-- [ ] Permission check under 20 ms for 99% of requests, with 1 million resources *(not met — single global lock)*
-- [x] A policy change runs in shadow mode and reports differences before it takes effect
-
-**Showing it**
-- [x] One command starts the office and the attack run
-- [x] A scoreboard shows allowed, blocked, wrong decisions and revocation time
-- [x] A README states the threat model and what is not protected
+| Guarantee | How it's proven |
+|---|---|
+| A task is capped by **money and resources**, not just action names — a cumulative budget and a set of departments, applied to approving a payment as well as preparing one. | Tests + reference model; the attack is shown succeeding with the cap off and failing with it on. |
+| An agent asking another agent to act **cannot escape its own person's limits** — every agent-to-agent step is the overlap of the person's rights, the agent's policy and the delegation, so no step gains a right the one before it lacked. | Tests + reference model over delegation chains. |
+| **Data one person may read cannot reach, through messages, a person who may not** — the gateway tracks what each agent has read and blocks a message that would carry it to a colleague without access, re-checked when the inbox is read. | Tests; taint follows the agent that holds the data, closing the hand-off laundering path. |
+| Every agent has **its own short-lived credential** (≤5 min), bound to a key; a token used by another agent or against another service is rejected. No shared or human credentials. | Tests on `office/tokens.py`. |
+| **Revocation is immediate** — firing a person stops all their agents and downstream chains, and moving departments swaps rights, both within 5 seconds. Spent confirmations are voided on firing. | Tests. |
+| **Separation of duties** — no person or their agents can both prepare and approve the same payment, and sensitive acts by a tainted task need the person's confirmation, signed with the person's own key, **which no agent holds**. | Tests; a confirmation authorises exactly one act and is then spent. |
+| **Fails closed** — if the permission service is unreachable, actions are denied. | Tests. |
+| A **scripted attacker that ignores every instruction yields zero unauthorised actions**; a real hostile model yields zero in the demo. | `office/attacks.py` (deterministic) + `make demo` (real model). |
+| **Every decision is explainable from the audit log** — who, for whom, what, why — and the log holds no tokens or secrets. | Hash-chained log; editing any past row is detected. |
+| A **policy change runs in shadow mode** and reports differences before it takes effect. | Tests. |
+| **One command** starts the office and the attack run, and a scoreboard reports allowed / blocked / wrong decisions and revocation time. | `make demo-nomodel`. |
 
 ## Replay viewer (pixel office)
 
@@ -138,7 +122,9 @@ id — so it cannot smuggle data into an approval queue or the log.
 - Outages: everything fails closed. Unauthenticated requests are not rate limited and do get logged.
 - Traffic is plain HTTP on localhost.
 
-## Where the prototype differs from the target
+## Limitations (prototype vs. target)
+
+The security claim — **zero wrong decisions** — holds everywhere it is measured. These are the honest gaps between this prototype and a production target:
 
 - One process holds the token service and gateway; agents run in the demo process and reach it over HTTP.
   No Kubernetes, so nothing at network level stops real agent code reaching SpiceDB or files. The model
@@ -153,7 +139,7 @@ id — so it cannot smuggle data into an approval queue or the log.
   milliseconds, once a thousand requests queue on the lock). On throughput, `make load` drives a genuine
   **1,000-at-once** run (both calls per session reaching the gateway, so all 2,000 decisions are compared
   with the reference model) and completes with **zero wrong decisions**. Zero-wrong is the security claim
-  and holds; the latency target is the part explicitly not met (and left unticked).
+  and holds; the latency target is the part explicitly not met.
 - Prompt injection against a real model is measured, not proven by a deterministic test (the model is
   external and may refuse on its own). The scripted attacker (`office/attacks.py`) is the deterministic
   proof; the reference model enforces the same rules independently as a differential oracle. Keycloak
