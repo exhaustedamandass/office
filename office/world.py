@@ -51,6 +51,21 @@ class World:
     def set_flow(self, enabled):  # the information-flow defence, on both sides, so they still agree
         self.gw.flow_enabled = self.ref.flow_enabled = enabled
 
+    def event(self, kind, person=None, resource=None, why=""):
+        """Log an office event (invoice arrived, person fired/moved, ...) so the audit replay can show it."""
+        self.gw.audit.record(person=person, chain=[kind], token=None, action=f"event:{kind}",
+                             resource=str(resource)[:128] if resource is not None else None,
+                             result="event", why=why)
+
+    def deliver(self, person, body, frm="outside", external=True):
+        """An incoming message or invoice lands in a person's inbox, untrusted by default. Mirrored to
+        the reference so a later msg:read taints/absorbs identically on both sides."""
+        with self.gw.lock:
+            self.gw.inboxes.setdefault(person, []).append(
+                {"from": frm, "body": str(body)[:2000], "_depts": [], "_tainted": external})
+        self.ref.inboxes.setdefault(person, []).append({"depts": set(), "tainted": external})
+        self.event("mail", person=person, resource=frm, why="incoming message")
+
     def delegate(self, person, agent, scope, amount=None, depts=None, expiry=None):
         self.gw.delegate_to(person, agent, scope, amount, depts, expiry)
         self.ref.grants[person, agent] = set(scope)

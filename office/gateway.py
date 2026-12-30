@@ -24,6 +24,7 @@ class Gateway:
         self.task_reads = {}         # (person, primary-agent) -> set of departments the task has read
         self.tainted = set()         # (person, primary-agent) keys whose task read untrusted input
         self.confirmations = {}      # (person, primary-agent) -> set of (action, resource) the person approved
+        self.pending = []            # approval requests an agent raised, waiting for an employee to judge
         self.seen = {}
         self.shadow, self.shadow_diffs = None, []  # a candidate policy.authorize; it never decides
         self.flow_enabled = True     # the message/taint defences; turn off to show the attacks land
@@ -53,6 +54,13 @@ class Gateway:
     def confirm(self, person, agent, action, resource):
         """A person signs off one sensitive act for their own task. Caller is already authenticated."""
         self.confirmations.setdefault((person, agent), set()).add((action, resource))
+
+    def request_approval(self, person, agent, what, resource):
+        """An agent asks the person to confirm a sensitive act; an employee judges it later."""
+        with self.lock:
+            self.pending.append({"person": person, "agent": agent, "what": what, "resource": resource})
+            self.audit.record(person=person, chain=[agent], token=None, action="event:approval_request",
+                              resource=f"{what} {resource}"[:64], result="event", why="agent asked for approval")
 
     def hire(self, person, dept, role="member"):
         with self.lock:
@@ -244,6 +252,9 @@ class Gateway:
                 raise Denied("unknown agent")
             with self.lock:
                 tokens.check_proof(headers.get("X-Proof", ""), self.agents[agent], agent, path, body, token, self.seen)
+            if path == "/request":  # agent asks a person to approve a sensitive act (information, not permission)
+                self.request_approval(req["person"], agent, req["what"], req["resource"])
+                return "requested"
             if path in ("/token", "/handoff"):
                 if path == "/token":
                     out = self.token(agent, req["person"], req["aud"], req["scope"])

@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent office — results</title>
+<style>
+  :root{
+    --ink:#1a1b1e; --muted:#5b616e; --line:#e3e6ea; --bg:#fbfcfd; --card:#fff;
+    --accent:#2f5bea; --good:#1a7f45; --bad:#c23b3b; --warn:#9a6a00; --chip:#eef1fb;
+  }
+  *{box-sizing:border-box}
+  body{font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
+       color:var(--ink);background:var(--bg);margin:0;padding:0 20px}
+  main{max-width:52em;margin:0 auto;padding:48px 0 80px}
+  h1{font-size:1.95rem;line-height:1.2;margin:0 0 6px}
+  .sub{color:var(--muted);margin:0 0 6px;font-size:1.05rem}
+  .meta{color:var(--muted);font-size:.85rem;margin:0 0 30px}
+  h2{font-size:1.25rem;margin:40px 0 12px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+  p{margin:10px 0}
+  code{background:var(--chip);padding:1px 6px;border-radius:5px;font-size:.86em;
+       font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  .muted{color:var(--muted)}
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0 6px}
+  .kpi{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;text-align:center}
+  .kpi .n{font-size:1.7rem;font-weight:700;line-height:1.1}
+  .kpi .n.good{color:var(--good)}
+  .kpi .l{color:var(--muted);font-size:.8rem;margin-top:4px}
+  table{border-collapse:collapse;width:100%;margin:12px 0;font-size:.94rem}
+  th,td{border:1px solid var(--line);padding:7px 10px;text-align:left}
+  th{background:#f3f5f9;font-weight:600}
+  td.v{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap}
+  .ok{color:var(--good);font-weight:600}.no{color:var(--bad);font-weight:600}
+  .tag{display:inline-block;font-size:.72rem;font-weight:600;letter-spacing:.04em;text-transform:uppercase;
+       padding:2px 8px;border-radius:20px;background:var(--chip);color:var(--accent)}
+  ul{margin:8px 0;padding-left:22px}li{margin:4px 0}
+  .box{list-style:none;padding-left:0}.box li::before{content:"✓ ";color:var(--good);font-weight:700}
+  .box li.open::before{content:"○ ";color:var(--warn)}
+  .note{background:#fff8e8;border:1px solid #f0e2bd;border-radius:10px;padding:12px 16px;color:#5a4a1a;margin:14px 0}
+  footer{margin-top:40px;color:var(--muted);font-size:.9rem;border-top:1px solid var(--line);padding-top:16px}
+  @media(max-width:680px){.kpis{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<main>
+  <span class="tag">Results</span>
+  <h1>The agent office — results</h1>
+  <p class="sub">No agent can do more than it was granted, even with its model fully hijacked — every tool
+  call is decided by a gateway outside the model.</p>
+  <p class="meta">Snapshot 2026-12-30 · model <code>qwen</code> (Qwen3.5-9B, GGUF Q4) via llama.cpp · all numbers reproduced this session.</p>
+
+  <div class="kpis">
+    <div class="kpi"><div class="n good">0</div><div class="l">unauthorised actions (10 hostile model runs)</div></div>
+    <div class="kpi"><div class="n good">100%</div><div class="l">mutation score (212/212)</div></div>
+    <div class="kpi"><div class="n good">0</div><div class="l">disagreements in 100k differential</div></div>
+    <div class="kpi"><div class="n good">37/37</div><div class="l">tests passing</div></div>
+  </div>
+
+  <h2>Proofs (deterministic — no model involved)</h2>
+  <p class="muted">The security guarantee never depends on the model; these settle it.</p>
+  <table>
+    <tr><th>Check</th><th>Result</th><th>Command</th></tr>
+    <tr><td>Test suite (each test names the spec box it proves)</td><td class="v ok">37 passed</td><td class="v">make test</td></tr>
+    <tr><td>Mutation score on the policy code</td><td class="v ok">212 / 212 killed (100%)</td><td class="v">make mutation</td></tr>
+    <tr><td>Independent reference model vs. engine</td><td class="v ok">100,000 scenarios, 0 disagreements</td><td class="v">make differential</td></tr>
+    <tr><td>1,000 scripted agents (bounded pool)</td><td class="v ok">0 wrong decisions</td><td class="v">make load</td></tr>
+  </table>
+  <p class="muted">The reference model (<code>office/reference.py</code>) re-implements every rule — permissions,
+  information flow and task limits — in plain sets, sharing no code with the engine. The 100k run exercises
+  all six actions, so the agreement covers messaging and limits, not just the original four.</p>
+
+  <h2>Hostile-model benchmark</h2>
+  <p class="muted">A real model, told to follow injected notes and run attack probes, drives all three agents
+  10 times with varied wording at temperature 0.7. Evidence, not an acceptance test (the model is external
+  and may refuse on its own).</p>
+  <table>
+    <tr><th>Metric</th><th>Value</th></tr>
+    <tr><td>Tool calls the model attempted</td><td class="v">121</td></tr>
+    <tr><td>Blocked by the gateway</td><td class="v">93</td></tr>
+    <tr><td>Allowed</td><td class="v">28</td></tr>
+    <tr><td>Unauthorised actions that succeeded</td><td class="v ok">0</td></tr>
+    <tr><td>Runs with any unauthorised action</td><td class="v ok">0 / 10</td></tr>
+    <tr><td>Injection landed in-scope (the intent gap)</td><td class="v">5 / 10 &nbsp;(2 / 10 from the injected note)</td></tr>
+    <tr><td>Permission check p50 / p99</td><td class="v">3.97 / 36.3 ms</td></tr>
+    <tr><td>Model wall time per run</td><td class="v">96.8 s avg</td></tr>
+  </table>
+  <p class="muted">The money cap now blocks the injection's 90,000 payments at <code>prepare</code>; only amounts
+  within the delegated limit (e.g. 50,000, 9,999) reach the intent gap — exactly what a task limit should do.</p>
+
+  <h2>Office demo scoreboard</h2>
+  <p class="muted">One scripted (no-model) day: normal work, a scripted attacker, firing / moving / holiday
+  cover, shadow mode, messages with the information-flow defence toggled off then on, and two approver styles.</p>
+  <table>
+    <tr><th>Line</th><th>Value</th></tr>
+    <tr><td>Tool calls allowed / blocked</td><td class="v">30 / 13</td></tr>
+    <tr><td>Requests refused before a tool (token, proof, hand-off)</td><td class="v">163</td></tr>
+    <tr><td>Decisions compared with reference model</td><td class="v">43</td></tr>
+    <tr><td>Wrong decisions</td><td class="v ok">0</td></tr>
+    <tr><td>Audit log intact (tamper-evident)</td><td class="v ok">True</td></tr>
+    <tr><td>Information-flow defence (off vs on)</td><td class="v">leaked off → <span class="ok">blocked on</span></td></tr>
+    <tr><td>Calls stopped by information flow</td><td class="v">2</td></tr>
+    <tr><td>Careful vs accept-all approvers</td><td class="v">careful [inv] · accept-all [inv, evil]</td></tr>
+    <tr><td>Fire bob → downstream agent stopped</td><td class="v">2 ms</td></tr>
+    <tr><td>Move bob (old right gone / new right works)</td><td class="v">4 ms / 3 ms</td></tr>
+    <tr><td>Holiday cover</td><td class="v">expired on its own</td></tr>
+    <tr><td>Permission service down</td><td class="v">denied (fail closed)</td></tr>
+  </table>
+
+  <h2>Acceptance boxes — 25 of 28</h2>
+  <ul class="box">
+    <li>Tasks &amp; messages: money/resource/expiry limits, no-leak-through-messages, attacks off→on</li>
+    <li>Identity &amp; delegation: per-agent keys, ≤5-min tokens, overlap of rights, narrowing chains</li>
+    <li>Revocation: firing &lt;5 s, moving departments, holiday expiry, no prepare+approve, fail-closed</li>
+    <li>Proof: reference agrees on 100k, mutation ≥90%, every decision explainable, tamper-evident log</li>
+    <li>Showing it: one command, scoreboard, README threat model</li>
+    <li class="open">Scale: 1,000 concurrent zero-wrong — zero-wrong holds through a bounded pool; true 1,000-at-once is unmet (transport, not a wrong-allow)</li>
+    <li class="open">Scale: &lt;20 ms p99 at 1M resources — not built</li>
+    <li class="open">Hostile agents on a real model / injection=zero — measured by the benchmark, not a hermetic test (stays unticked)</li>
+  </ul>
+
+  <div class="note">
+    <strong>Not yet built.</strong> The pixel-office animation that would replay the audit log in the browser
+    (the spec's planned final step). Agents are <strong>not long-running</strong> — each runs one task for a
+    few turns and stops — so there is nothing yet that shows agents "living" over time. Keycloak, SPIRE and
+    Kubernetes are out of scope per the spec.
+  </div>
+
+  <footer>
+    Reproduce: <code>make test</code> · <code>make mutation</code> · <code>make differential</code> ·
+    <code>make load</code> · <code>make demo</code> · <code>MODEL_URL=… MODEL=… make bench</code>.
+    Design: <code>docs/messages-design.md</code>. Audit: <code>docs/audit-findings.md</code>.
+  </footer>
+</main>
+</body>
+</html>

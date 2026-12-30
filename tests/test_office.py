@@ -284,6 +284,17 @@ def test_every_decision_is_explainable_from_the_log(office):
     assert prepared and prepared[0]["detail"]["amount"] == 4242
 
 
+def test_the_living_office_runs_concurrently_with_zero_wrong_decisions():
+    """Long-running agents choosing their own work, employees that assign and judge requests, and
+    events arriving mid-run -- all at once. Every decision is still checked against the reference model."""
+    from office import living
+    s = living.run(use_model=False, seconds=6, say=lambda *_: None)
+    assert isinstance(s, dict)
+    assert s["wrong decisions"] == 0 and s["audit log intact"]        # the security invariant holds under concurrency
+    assert s["office events"] > 0 and s["tool calls allowed"] >= 5    # events arrived; agents did real work
+    assert s["approvals confirmed"] >= 1                              # the ask -> employee confirms -> approve loop ran
+
+
 def test_readme_states_threat_model_and_what_is_not_protected():
     readme = (ROOT / "README.md").read_text()
     assert "## Threat model" in readme and "Not protected" in readme and "Misuse inside granted rights" in readme
