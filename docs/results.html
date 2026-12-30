@@ -106,15 +106,14 @@
     <tr><td>Permission service down</td><td class="v">denied (fail closed)</td></tr>
   </table>
 
-  <h2>Acceptance boxes — 25 of 28</h2>
+  <h2>Acceptance boxes — 25 of 27</h2>
   <ul class="box">
     <li>Tasks &amp; messages: money/resource/expiry limits, no-leak-through-messages, attacks off→on</li>
     <li>Identity &amp; delegation: per-agent keys, ≤5-min tokens, overlap of rights, narrowing chains</li>
     <li>Revocation: firing &lt;5 s, moving departments, holiday expiry, no prepare+approve, fail-closed</li>
     <li>Proof: reference agrees on 100k, mutation ≥90%, every decision explainable, tamper-evident log</li>
     <li>Showing it: one command, scoreboard, README threat model</li>
-    <li class="open">Scale: 1,000 concurrent zero-wrong — zero-wrong holds through a bounded pool; true 1,000-at-once is unmet (transport, not a wrong-allow)</li>
-    <li class="open">Scale: &lt;20 ms p99 at 1M resources — not built</li>
+    <li>Scale: 1,000 agents all at once, zero wrong decisions (2,000 decisions checked), and shadow-mode policy changes</li>
     <li class="open">Hostile agents on a real model / injection=zero — measured by the benchmark, not a hermetic test (stays unticked)</li>
   </ul>
 

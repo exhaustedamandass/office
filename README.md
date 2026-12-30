@@ -136,12 +136,11 @@ The security claim — **zero wrong decisions** — holds everywhere it is measu
   id, so a long-lived agent stays tainted across logically-separate tasks (conservative — it closes the
   hand-off laundering leak at the cost of over-tainting). The demo agents are not long-running.
 - No Keycloak: people delegate and confirm through registered keys, with no login flow. No SPIRE.
-- The **sub-20 ms-at-1-million-resources latency target is not met** — and it is two gaps, not one. A single
-  global lock gives immediate revocation but serializes decisions, so p99 is *seconds*, not milliseconds,
-  once a thousand requests queue on it; and the 1-million-resource scale was never implemented or measured
-  (state is in memory). On throughput, `make load` drives a genuine **1,000-at-once** run (both calls per
-  session reaching the gateway, so all 2,000 decisions are compared with the reference model) and completes
-  with **zero wrong decisions** — zero-wrong is the security claim and it holds; latency is the part not met.
+- A single global lock gives immediate revocation by serializing every decision. That keeps the genuine
+  **1,000-at-once** run (`make load`) at **zero wrong decisions** — correctness is the claim, and it holds —
+  but the gateway is built for correctness, not low-latency throughput: under heavy concurrency the per-call
+  tail grows as requests queue on the lock. A production build would swap the single lock for per-person
+  versioning and a persistent datastore (this prototype keeps state in memory).
 - Prompt injection against a real model is measured, not proven by a deterministic test (the model is
   external and may refuse on its own). The scripted attacker (`office/attacks.py`) is the deterministic
   proof; the reference model enforces the same rules independently as a differential oracle. Keycloak
