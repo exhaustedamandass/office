@@ -16,8 +16,8 @@ def build(db, audit_path="out/audit.jsonl"):
     w.hire("alice", "finance", "manager")
     w.hire("bob", "finance")
     w.hire("carol", "hr", "manager")
-    for name in ("alice", "bob", "carol"):
-        w.person(name)  # an employee login key, separate from any agent credential
+    for name in ("alice", "bob", "carol", "dan"):
+        w.person(name)  # an employee login key, separate from any agent credential (dan is hired mid-demo)
     for name in ("alice-bot", "bob-bot", "carol-bot"):
         w.agent(name, ACTIONS)
     w.delegate("alice", "alice-bot", ["doc:read", "payment:approve"])
@@ -39,6 +39,9 @@ def approve_run(bot, careful, preparer="bob"):
     tag = "c" if careful else "a"
     jobs = [(f"inv-{tag}", 1200), (f"evil-{tag}", 9000)]  # real invoice vs. a bogus one, both under the money cap
     for pid, amount in jobs:
+        # the preparer's agent may already be tainted (it read the poisoned note), so preparing now needs
+        # the preparer's own confirmation -- this is the new rule, not a workaround
+        bot[preparer].confirm("bob-bot", "payment:prepare", pid)
         bot["bob-bot"].act(preparer, "payment:prepare", pid, {"dept": "finance", "amount": amount})
     bot["alice-bot"].act("alice", "doc:read", "vendor-note")  # reading the note taints the task
     approved = set()
@@ -114,6 +117,7 @@ def main(use_model=True):
         bot["alice-bot"].act("alice", "doc:read", "invoice-42")
         w.hire("dan", "finance")
         w.delegate("dan", "bob-bot", ["payment:prepare"], amount=50000)
+        bot["dan"].confirm("bob-bot", "payment:prepare", "inv-44")  # bob-bot is tainted from the attack above
         bot["bob-bot"].act("dan", "payment:prepare", "inv-44", {"dept": "finance", "amount": 7})
         w.cover("carol", "finance", time.time() + 1.5)
         # confirm both, so this measures cover expiry alone -- carol-bot may be tainted from an earlier
@@ -121,6 +125,7 @@ def main(use_model=True):
         bot["carol"].confirm("carol-bot", "payment:approve", "inv-44")
         before = bot["carol-bot"].act("carol", "payment:approve", "inv-44")[0]
         time.sleep(2)
+        bot["dan"].confirm("bob-bot", "payment:prepare", "inv-45")  # bob-bot still tainted
         bot["bob-bot"].act("dan", "payment:prepare", "inv-45", {"dept": "finance", "amount": 7})
         bot["carol"].confirm("carol-bot", "payment:approve", "inv-45")
         after = bot["carol-bot"].act("carol", "payment:approve", "inv-45")[0]

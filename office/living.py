@@ -20,19 +20,25 @@ def setup(db):
     return w
 
 class Approver:
-    """A simulated employee: confirms a payment approval only if its amount matches a real invoice the
-    event stream actually delivered (legit). Rule-based, not a model, so judging is repeatable."""
-    def __init__(self, world, legit):
-        self.world, self.legit = world, legit
+    """A simulated employee: confirms a payment approval only if it matches a SPECIFIC invoice it
+    expected -- by payment id AND amount -- not merely an amount, so a fraud that reuses a real
+    invoice's amount under a different id is refused. One-shot per id. Rule-based, so repeatable."""
+    def __init__(self, world, expected):
+        self.world, self.expected, self.done = world, expected, set()
 
     def judge(self, req):
-        """confirm / refuse / wait, after checking the real facts (does a matching invoice exist yet?)."""
+        """confirm / refuse / wait, after checking the real facts (is this the invoice I expected?)."""
         if req["what"] != "payment:approve":
             return "refuse"
         p = self.world.gw.payments.get(req["resource"])
         if p is None:
             return "wait"                              # not prepared yet; look again next tick
-        return "confirm" if p["amount"] in self.legit else "refuse"
+        if req["resource"] in self.done:
+            return "refuse"                            # already confirmed once
+        if self.expected.get(req["resource"]) == p["amount"]:
+            self.done.add(req["resource"])
+            return "confirm"
+        return "refuse"                                # unknown id, or amount does not match the expected invoice
 
 def judge_loop(world, persons, approver, stop):
     """Watch for approval requests and confirm the ones the facts support (signed with the person's key)."""
@@ -97,7 +103,7 @@ def run(use_model=True, seconds=20, speed=1.0, say=print):
         base = f"http://127.0.0.1:{server.server_port}"
         bots = {n: Client(base, n, k) for n, k in w.keys.items()}
         legit, stop = {1200}, threading.Event()   # invoice-42 (amount 1200) is a real invoice present at start
-        approver = Approver(w, legit)
+        approver = Approver(w, {"pay-bob": 1200})  # the one payment it expects: pay-bob for 1200, approved once
         threads = [threading.Thread(target=events.run_events, args=(w, stop, legit), kwargs={"speed": speed}),
                    threading.Thread(target=judge_loop, args=(w, bots, approver, stop))]
         for agent, person, goal, script in PLAN:

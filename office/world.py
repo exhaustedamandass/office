@@ -73,6 +73,7 @@ class World:
         self.ref.limits[person, agent] = {"amount": amount,
                                           "depts": set(depts) if depts is not None else None,
                                           "expiry": expiry}
+        self.ref.spent.pop((person, agent), None)   # a fresh delegation starts the money budget over
 
     def allow_mail(self, person, agent, *recipients):
         self.gw.allow_mail(person, agent, *recipients)
@@ -83,6 +84,15 @@ class World:
         self.ref.docs[doc] = dept
         if external:
             self.ref.external.add(doc)
+
+    def seed_payment(self, pid, dept, preparer, amount):
+        """Inject an already-prepared payment into BOTH the gateway (SpiceDB + memory) and the reference,
+        so an approval attack against it is genuine -- not refused for 'no right on this resource'."""
+        with self.gw.lock:
+            self.gw.db.write(("create", f"payment:{pid}", "dept", f"department:{dept}"),
+                             ("create", f"payment:{pid}", "preparer", f"person:{preparer}"))
+            self.gw.payments[pid] = {"preparer": preparer, "approver": None, "amount": amount, "dept": dept}
+        self.ref.payments[pid] = [dept, preparer, False, amount]
 
     def hire(self, *a):
         self.gw.hire(*a); self.ref.hire(*a)

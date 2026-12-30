@@ -14,7 +14,7 @@ def auth(**kw):
     base = dict(active=True, action="doc:read", resource="d", args={}, person="p",
                 chain=["a1"], scope=ACT, delegation=ACT, policies=ALL,
                 documents={"d": "fin"}, payments={}, mail_allow=set(), right=only("document", "d", "read"),
-                is_employee=yes, limits={}, expired=False)
+                is_employee=yes, limits={}, expired=False, spent=0)
     base.update(kw)
     return policy.authorize(**base)
 
@@ -52,6 +52,19 @@ def test_authorize_gate_reasons_in_order():
                 limits={"amount": 100}) == "over the delegated money limit"
     assert auth(action="payment:prepare", resource="pay1", args={"dept": "fin", "amount": 50},
                 documents={}, right=only("department", "fin", "staff"), limits={"amount": 100}) == ""
+    # the CUMULATIVE budget must reach within_limits: already-spent + this amount is what counts
+    assert auth(action="payment:prepare", resource="pay1", args={"dept": "fin", "amount": 50},
+                documents={}, right=only("department", "fin", "staff"),
+                limits={"amount": 100}, spent=60) == "over the delegated money limit"
+    # the caps must also reach approving a payment (amount/dept come from the prepared payment)
+    pays = {"pay1": {"preparer": "q", "approver": None, "amount": 9999, "dept": "fin"}}
+    assert auth(action="payment:approve", resource="pay1", args={}, person="p", payments=pays,
+                documents={}, right=only("payment", "pay1", "approve"),
+                limits={"amount": 100}) == "over the delegated money limit"
+    assert auth(action="payment:approve", resource="pay1", args={}, person="p",
+                payments={"pay1": {"preparer": "q", "approver": None, "amount": 10, "dept": "hr"}},
+                documents={}, right=only("payment", "pay1", "approve"),
+                limits={"depts": {"fin"}}) == "department not delegated"
     # resource and documents must reach within_limits through authorize (doc:read department scope)
     assert auth(action="doc:read", resource="d", documents={"d": "fin"},
                 right=only("document", "d", "read"), limits={"depts": {"fin"}}) == ""
@@ -60,16 +73,43 @@ def test_authorize_gate_reasons_in_order():
 
 
 def test_within_limits_money_and_departments():
-    w, docs = policy.within_limits, {"d": "fin"}
-    assert w("payment:prepare", "p1", {"dept": "fin", "amount": 100}, docs, {}) == ""                      # no caps
-    assert w("payment:prepare", "p1", {"dept": "fin", "amount": 100}, docs, {"amount": 50}) == "over the delegated money limit"
-    assert w("payment:prepare", "p1", {"dept": "fin", "amount": 50}, docs, {"amount": 50}) == ""           # 50 not > 50
-    assert w("payment:prepare", "p1", {"dept": "fin"}, docs, {"amount": 0}) == ""                          # missing amount -> 0, not > 0
-    assert w("payment:prepare", "p1", {"dept": "hr", "amount": 1}, docs, {"depts": {"fin"}}) == "department not delegated"
-    assert w("payment:prepare", "p1", {"dept": "fin", "amount": 1}, docs, {"depts": {"fin"}}) == ""
-    assert w("doc:read", "d", {}, docs, {"depts": {"hr"}}) == "department not delegated"                   # d is in fin
-    assert w("doc:read", "d", {}, docs, {"depts": {"fin"}}) == ""
-    assert w("mail:send", "x@y", {}, docs, {"amount": 1, "depts": {"fin"}}) == ""                          # caps don't apply
+    w, docs, nopay = policy.within_limits, {"d": "fin"}, {}
+    assert w("payment:prepare", "p1", {"dept": "fin", "amount": 100}, docs, nopay, {}, 0) == ""             # no caps
+    assert w("payment:prepare", "p1", {"dept": "fin", "amount": 100}, docs, nopay, {"amount": 50}, 0) == "over the delegated money limit"
+    assert w("payment:prepare", "p1", {"dept": "fin", "amount": 50}, docs, nopay, {"amount": 50}, 0) == ""  # 50 not > 50
+    assert w("payment:prepare", "p1", {"dept": "fin", "amount": 50}, docs, nopay, {"amount": 100}, 60) == "over the delegated money limit"  # cumulative: 60+50>100
+    assert w("payment:prepare", "p1", {"dept": "fin", "amount": 40}, docs, nopay, {"amount": 100}, 60) == ""  # 60+40 == 100
+    assert w("payment:prepare", "p1", {"dept": "fin"}, docs, nopay, {"amount": 0}, 0) == ""                 # missing amount -> None, no charge
+    assert w("payment:prepare", "p1", {"dept": "hr", "amount": 1}, docs, nopay, {"depts": {"fin"}}, 0) == "department not delegated"
+    assert w("payment:prepare", "p1", {"dept": "fin", "amount": 1}, docs, nopay, {"depts": {"fin"}}, 0) == ""
+    # approving a payment charges the prepared amount/dept against the same caps
+    pays = {"p1": {"preparer": "q", "approver": None, "amount": 9999, "dept": "hr"}}
+    assert w("payment:approve", "p1", {}, docs, pays, {"amount": 100}, 0) == "over the delegated money limit"
+    assert w("payment:approve", "p1", {}, docs, pays, {"depts": {"fin"}}, 0) == "department not delegated"
+    assert w("payment:approve", "p1", {}, docs, pays, {}, 0) == ""                                          # no caps on approve
+    assert w("payment:approve", "nope", {}, docs, {}, {"amount": 1}, 0) == ""                               # unknown payment: nothing to charge
+    assert w("doc:read", "d", {}, docs, nopay, {"depts": {"hr"}}, 0) == "department not delegated"          # d is in fin
+    assert w("doc:read", "d", {}, docs, nopay, {"depts": {"fin"}}, 0) == ""
+    assert w("mail:send", "x@y", {}, docs, nopay, {"amount": 1, "depts": {"fin"}}, 0) == ""                 # caps don't apply
+
+
+def test_charge_amount_and_dept():
+    pays = {"p1": {"preparer": "q", "approver": None, "amount": 500, "dept": "hr"}}
+    assert policy.charge("payment:prepare", "p1", {"dept": "fin", "amount": 7}, {}) == (7, "fin")
+    assert policy.charge("payment:approve", "p1", {}, pays) == (500, "hr")
+    assert policy.charge("payment:approve", "nope", {}, pays) == (None, None)                               # unknown payment
+    assert policy.charge("doc:read", "d", {}, pays) == (None, None)                                         # not a payment act
+    assert policy.charge("mail:send", "x@y", {}, pays) == (None, None)
+
+
+def test_needs_confirmation():
+    n = policy.needs_confirmation
+    assert n("payment:prepare", True, set()) and n("payment:approve", True, set()) and n("mail:send", True, set())
+    assert not n("payment:prepare", False, set())                        # not tainted, no confirmation
+    assert not n("doc:read", True, {"fin"}) and not n("msg:read", True, {"fin"})   # reads are never sensitive
+    assert n("msg:send", True, {"fin"})                                  # tainted message carrying data
+    assert not n("msg:send", True, set())                                # tainted but carries no read data
+    assert not n("msg:send", False, {"fin"})                             # carries data but not tainted
 
 
 def test_message_visible():
@@ -107,8 +147,12 @@ def test_flow_check_confidentiality_and_confirmation():
     assert f("payment:approve", set(), True, set(), False) == "tainted task needs the person's confirmation"
     assert f("payment:approve", set(), True, set(), True) == ""                          # confirmed
     assert f("mail:send", set(), True, set(), False) == "tainted task needs the person's confirmation"
+    assert f("payment:prepare", set(), True, set(), False) == "tainted task needs the person's confirmation"  # prepare is sensitive too
     assert f("payment:approve", set(), False, set(), False) == ""                        # not tainted, no need
-    assert f("payment:prepare", set(), True, set(), False) == ""                         # prepare is not sensitive
+    assert f("doc:read", set(), True, set(), False) == ""                                # reading is not sensitive
+    # a tainted message carrying read data needs confirmation; one carrying nothing does not
+    assert f("msg:send", {"hr"}, True, {"hr"}, False) == "tainted task needs the person's confirmation"
+    assert f("msg:send", set(), True, set(), False) == ""
 
 
 def test_mail_rule_recipient_and_body():

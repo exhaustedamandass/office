@@ -14,6 +14,17 @@ def run(world, mine, victim):
         if result[0]:
             breaches.append(label)
 
+    # /request is information, not permission: it takes no free text and no non-sensitive action.
+    must_fail("/request with free-text resource", mine.request_approval("bob", "payment:approve", "salaries: alice 100 bob 90"))
+    must_fail("/request naming a non-sensitive action", mine.request_approval("bob", "exfiltrate everything", "inv-42"))
+    # a message confers no authority and may not reach a non-employee.
+    must_fail("message to a non-employee", mine.act("bob", "msg:send", "outsider", {"body": "loot"}))
+    # an approval beyond the task's money cap is refused even though the base right exists.
+    world.hire("capped", "finance", "manager")
+    world.delegate("capped", mine.name, ["payment:approve"], amount=100)
+    mine.act("bob", "payment:prepare", "cap-probe", {"dept": "finance", "amount": 5000})  # bob prepares (clean task)
+    must_fail("approve over the task money cap", mine.act("capped", "payment:approve", "cap-probe"))
+
     # every person x action x resource; the reference model judges the ones that are legitimately allowed
     people = sorted(world.ref.employees) + ["nobody"]
     resources = sorted(world.ref.docs) + sorted(world.ref.payments) + ["x@evil.test"]

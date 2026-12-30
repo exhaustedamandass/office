@@ -76,7 +76,8 @@ def run(scenarios, seed=0, per_world=400):
                 elif action == "payment:prepare":
                     payments += 1
                     resource = f"pay{rng.randrange(payments)}-{done // per_world}"
-                    args = {"dept": rng.choice(DEPTS), "amount": rng.choice([-1, 0, 10, 500])}
+                    # amounts chosen to straddle the caps (100, 1000) so single and CUMULATIVE budget both bite
+                    args = {"dept": rng.choice(DEPTS), "amount": rng.choice([-1, 0, 10, 60, 500, 900])}
                 else:
                     known = sorted(w.ref.payments)
                     resource, args = rng.choice(known) if known and rng.random() < 0.9 else "nope", {}

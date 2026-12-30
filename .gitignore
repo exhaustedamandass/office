@@ -5,3 +5,4 @@ __pycache__/
 mutants/
 .mutmut-cache
 .claude/settings.local.json
+.DS_Store

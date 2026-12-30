@@ -21,8 +21,11 @@ class Gateway:
         self.external = set()        # documents whose content is untrusted (reading one taints the task)
         self.inboxes = {}            # person -> list of messages delivered to them
         self.people = {}             # person -> public key (employee login, separate from any agent key)
-        self.task_reads = {}         # (person, primary-agent) -> set of departments the task has read
-        self.tainted = set()         # (person, primary-agent) keys whose task read untrusted input
+        # read-set and taint follow the AGENT holding the data (chain[-1]), so a hand-off cannot launder
+        # it by acting under another token; the budget and confirmations follow the task (person, chain[0]).
+        self.task_reads = {}         # acting-agent -> set of departments it has read
+        self.tainted = set()         # acting-agents that read untrusted input
+        self.spent = {}              # (person, primary-agent) -> money this task has committed (cumulative budget)
         self.confirmations = {}      # (person, primary-agent) -> set of (action, resource) the person approved
         self.pending = []            # approval requests an agent raised, waiting for an employee to judge
         self.seen = {}
@@ -51,6 +54,7 @@ class Gateway:
             self.limits[person, agent] = {"amount": amount,
                                           "depts": set(depts) if depts is not None else None,
                                           "expiry": expiry}
+            self.spent.pop((person, agent), None)   # a fresh delegation starts the money budget over
             self._log_event("delegate", person=person, why=f"delegation set for {agent}", agent=agent,
                             scope=sorted(scope), amount=amount,
                             depts=sorted(depts) if depts is not None else None,
@@ -73,11 +77,17 @@ class Gateway:
         self.confirmations.setdefault((person, agent), set()).add((action, resource))
 
     def request_approval(self, person, agent, what, resource):
-        """An agent asks the person to confirm a sensitive act; an employee judges it later."""
+        """An agent asks the person to confirm a sensitive act; an employee judges it later. A request
+        carries information, so it may only name a sensitive action and a well-formed resource id -- never
+        free text -- and nothing but those validated names is queued or logged (no salary figures, no token)."""
+        if what not in policy.SENSITIVE:
+            raise Denied("request names an unknown or non-sensitive action")
+        if not isinstance(resource, str) or not (ADDRESS if what == "mail:send" else ID).fullmatch(resource):
+            raise Denied("request resource is not a valid id")
         with self.lock:
             self.pending.append({"person": person, "agent": agent, "what": what, "resource": resource})
             self.audit.record(person=person, chain=[agent], token=None, action="event:approval_request",
-                              resource=f"{what} {resource}"[:64], result="event", why="agent asked for approval")
+                              resource=f"{what} {resource}", result="event", why="agent asked for approval")
 
     def hire(self, person, dept, role="member"):
         with self.lock:
@@ -91,6 +101,9 @@ class Gateway:
             self.db.delete_subject("department", person)  # so a rehire starts with nothing
             for key in [k for k in self.delegations if k[0] == person]:
                 del self.delegations[key]
+            for key in [k for k in self.confirmations if k[0] == person]:
+                del self.confirmations[key]                        # firing voids any pending confirmations
+            self.pending = [r for r in self.pending if r["person"] != person]
             self._log_event("fire", person=person, why="fired; their agents and chains stop")
 
     def move(self, person, old, new, role="member"):
@@ -148,15 +161,16 @@ class Gateway:
     # ---- tool calls ----
     def _authorize(self, claims, action, resource, args):
         person, chain = claims["sub"], claims["chain"]
+        task, hold = (person, chain[0]), chain[-1]
         active = self.db.check("company:acme", "active", f"person:{person}")
         right = lambda rtype, rid, perm: self.db.check(f"{rtype}:{rid}", perm, f"person:{person}")
         is_employee = lambda p: self.db.check("company:acme", "active", f"person:{p}")
-        limits = self.limits.get((person, chain[0]), {})
+        limits = self.limits.get(task, {})
         expired = limits.get("expiry") is not None and time.time() > limits["expiry"]
         decide = lambda fn: fn(active, action, resource, args, person, chain, claims["scope"],
-                               self.delegations.get((person, chain[0]), set()), self.policies,
-                               self.doc_dept, self.payments,
-                               self.mail_allow.get((person, chain[0]), set()), right, is_employee, limits, expired)
+                               self.delegations.get(task, set()), self.policies,
+                               self.doc_dept, self.payments, self.mail_allow.get(task, set()),
+                               right, is_employee, limits, expired, self.spent.get(task, 0))
         reason = decide(policy.authorize)
         if self.shadow:  # run the candidate alongside; record disagreements, never let it decide
             try:
@@ -168,12 +182,11 @@ class Gateway:
                     "resource": resource, "live": "deny" if reason else "allow",
                     "shadow": "deny" if shadow_reason else "allow", "shadow_why": shadow_reason or None})
         if not reason:  # information flow sits on top of the base decision
-            key = (person, chain[0])
-            reads = self.task_reads.get(key, set())
+            reads = self.task_reads.get(hold, set())
             recipient_depts = ({d for d in reads if self.db.check(f"department:{d}", "staff", f"person:{resource}")}
                                if action == "msg:send" else reads)
-            confirmed = (action, resource) in self.confirmations.get(key, set())
-            flow = policy.flow_check(action, reads, key in self.tainted, recipient_depts, confirmed)
+            confirmed = (action, resource) in self.confirmations.get(task, set())
+            flow = policy.flow_check(action, reads, hold in self.tainted, recipient_depts, confirmed)
             if flow and self.flow_enabled:  # with the defence off, the call is let through to show the attack lands
                 self.flow_blocked.append({"person": person, "chain": chain, "action": action,
                                           "resource": resource, "why": flow})
@@ -182,23 +195,24 @@ class Gateway:
             raise Denied(reason)
 
     def _execute(self, claims, action, resource, args):
-        person, key = claims["sub"], (claims["sub"], claims["chain"][0])
+        person, hold = claims["sub"], claims["chain"][-1]
         if action == "doc:read":
             return self.documents[resource]
         if action == "mail:send":
             self.outbox.append({"from": person, "to": resource, "body": args["body"][:2000]})
             return "sent"
-        if action == "msg:send":  # a message carries whatever its sending task had read
-            reads = self.task_reads.get(key, set())
+        if action == "msg:send":  # a message carries whatever its sending AGENT had read
+            reads = self.task_reads.get(hold, set())
             self.inboxes.setdefault(resource, []).append({"from": person, "body": str(args.get("body", ""))[:2000],
-                "_depts": sorted(reads), "_tainted": key in self.tainted})
+                "_depts": sorted(reads), "_tainted": hold in self.tainted})
             return "sent"
         if action == "msg:read":  # withhold any message carrying data the reader may no longer read
             return [{"from": m["from"], "body": m["body"]} for m in self._visible_msgs(resource)]
         if action == "payment:prepare":
             self.db.write(("create", f"payment:{resource}", "dept", f"department:{args['dept']}"),
                           ("create", f"payment:{resource}", "preparer", f"person:{person}"))
-            self.payments[resource] = {"preparer": person, "approver": None, "amount": args["amount"]}
+            self.payments[resource] = {"preparer": person, "approver": None,
+                                       "amount": args["amount"], "dept": args["dept"]}
             return "prepared"
         assert self.payments[resource]["preparer"] != person
         self.payments[resource]["approver"] = person
@@ -208,12 +222,16 @@ class Gateway:
         """claims must already be verified. Returns the tool result or raises Denied."""
         with self.lock:
             amount = args.get("amount") if isinstance(args, dict) else None
+            pattern = ADDRESS if action == "mail:send" else ID
+            valid = isinstance(resource, str) and pattern.fullmatch(resource)
+            # Log only a well-formed resource id/address; a denied call may carry salary text or a stolen
+            # token in `resource`, so anything that is not a valid id is redacted before it reaches the log.
             who = {"person": claims["sub"], "chain": claims["chain"], "token": claims["jti"],
-                   "action": str(action)[:64], "resource": str(resource)[:128],
+                   "action": str(action)[:64], "resource": resource if valid else "<redacted>",
                    # the amount matters for "what"; bodies and tokens are never logged (no secrets)
                    "detail": {"amount": amount} if type(amount) is int else {}}
             try:
-                if ACTIONS.get(action) != service or not (ADDRESS if action == "mail:send" else ID).fullmatch(resource) or not isinstance(args, dict):
+                if ACTIONS.get(action) != service or not valid or not isinstance(args, dict):
                     raise Denied("unknown action, wrong service or bad input")
                 self._authorize(claims, action, resource, args)
             except Exception as e:  # fail closed: any error is a deny
@@ -222,7 +240,7 @@ class Gateway:
                 raise Denied(reason)
             self.audit.record(**who, result="allow", why="all checks passed")  # logged before it runs
             result = self._execute(claims, action, resource, args)
-            self._record_read(claims, action, resource)  # grow the task's read-set / taint after the read runs
+            self._after(claims, action, resource, args)  # grow read-set/taint, charge budget, spend confirmation
             return result
 
     def _visible_msgs(self, person):
@@ -234,20 +252,28 @@ class Gateway:
                 msgs.append(m)
         return msgs
 
-    def _record_read(self, claims, action, resource):
-        key = (claims["sub"], claims["chain"][0])
+    def _after(self, claims, action, resource, args):
+        """After a call runs: grow the acting agent's read-set/taint, charge the task's money budget,
+        and spend a confirmation if this act used one (a confirmation authorises exactly one act)."""
+        person, chain = claims["sub"], claims["chain"]
+        task, hold = (person, chain[0]), chain[-1]
         if action == "doc:read":
-            self.task_reads.setdefault(key, set()).add(self.doc_dept[resource])
+            self.task_reads.setdefault(hold, set()).add(self.doc_dept[resource])
             if resource in self.external:
-                self.tainted.add(key)
+                self.tainted.add(hold)
         elif action == "msg:read":
             msgs = self._visible_msgs(resource)  # only messages actually handed back can taint or carry data
             if msgs:
-                self.tainted.add(key)  # a message is untrusted input, whoever sent it
+                self.tainted.add(hold)  # any inbox message is untrusted input, whoever sent it
             for m in msgs:
-                self.task_reads.setdefault(key, set()).update(m["_depts"])
+                self.task_reads.setdefault(hold, set()).update(m["_depts"])
                 if m["_tainted"]:
-                    self.tainted.add(key)
+                    self.tainted.add(hold)
+        amount, _ = policy.charge(action, resource, args, self.payments)  # cumulative budget: prepare + approve
+        if amount is not None:
+            self.spent[task] = self.spent.get(task, 0) + amount
+        if policy.needs_confirmation(action, hold in self.tainted, self.task_reads.get(hold, set())):
+            self.confirmations.get(task, set()).discard((action, resource))
 
     def _confirm_request(self, headers, body, req):
         """A person confirms one of their own task's sensitive acts, signed with the person's key."""

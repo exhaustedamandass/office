@@ -70,18 +70,20 @@ Output goes to `out/`: `scoreboard.html` and `audit.jsonl`.
 
 | File | Job |
 |---|---|
-| `office/policy.py` | pure decisions: allow/deny, info flow (`flow_check`, `message_visible`), task caps (`within_limits`); 100% mutation score |
-| `office/gateway.py` | token service, gateway, tools, office events, messages, read-set/taint, confirmations, delegation limits |
+| `office/policy.py` | pure decisions: allow/deny, info flow (`flow_check`, `needs_confirmation`, `message_visible`), cumulative task budget + department caps (`within_limits`, `charge`); 100% mutation score |
+| `office/gateway.py` | token service, gateway, tools, office events, messages, per-agent read-set/taint, one-shot confirmations, cumulative money budget |
 | `office/tokens.py` | 5-minute tokens bound to an agent key, proof per request |
 | `office/schema.zed` | SpiceDB permissions |
 | `office/reference.py` | reference model (mirrors the engine, including information flow) |
 | `office/agents.py`, `office/attacks.py` | model-driven agents, scripted attacker |
 
-The model can call six tools: read a document, read the inbox, message a colleague, send outside mail,
-prepare a payment, approve a payment. Handing off a token and a person confirming a request are separate
-HTTP endpoints (`/handoff`, `/confirm`), not model-callable tools. A delegation carries a money limit, a
-set of departments and an expiry, not only action names. See
-[`docs/messages-design.md`](docs/messages-design.md) for the message/information-flow design.
+The model can call eight tools (`office/agents.py`): read a document, read the inbox, message a
+colleague, hand a task to another agent, ask the responsible person to approve a sensitive act, send
+outside mail, prepare a payment, approve a payment. Handing off and asking for approval grant nothing on
+their own — a hand-off is a task message, a request is information an employee later judges. A person
+confirms a request on a separate HTTP endpoint (`/confirm`), signed with the person's own key, which no
+agent holds. A delegation carries a cumulative money budget, a set of departments and an expiry, not only
+action names. See [`docs/messages-design.md`](docs/messages-design.md) for the message/information-flow design.
 
 ## Replay viewer (pixel office)
 
@@ -118,18 +120,25 @@ The model is assumed fully hostile: it only proposes tool calls. An agent runtim
 gives away that agent's rights and no more. The gateway, token service, SpiceDB and host are trusted.
 
 Two defences sit on top of the permission engine. **Confidentiality:** the gateway tracks which
-departments' data a task has read and blocks a message that would carry it to a colleague who could
-not read it — re-checked when the inbox is read, so losing access (e.g. moving departments) hides a
-message that was deliverable when sent. **Integrity:** once a task has read a message or an external
-document it is *tainted*, and approving a payment or sending outside mail then needs the person's
-confirmation, signed with the person's own key (which no agent holds, so an agent cannot confirm its
-own request).
+departments' data each *agent* has read and blocks a message that would carry it to a colleague who
+could not read it — re-checked when the inbox is read, so losing access (e.g. moving departments) hides
+a message that was deliverable when sent. The read-set and taint follow the agent that actually holds
+the data (the acting agent in the chain), so a hand-off cannot launder data by reading under one token
+and sending under another. **Integrity:** once an agent has read a message or an external document it is
+*tainted*, and preparing or approving a payment, sending outside mail, or messaging data it has read
+then needs the person's confirmation, signed with the person's own key (which no agent holds, so an
+agent cannot confirm its own request). A confirmation authorises exactly one act and is then spent, and
+firing a person voids any confirmations they had given. The money limit is a cumulative budget: the sum
+of amounts a task prepares and approves cannot exceed it, and the budget and department scope apply to
+approving a payment, not only preparing one. `/request` carries no free text — only a named sensitive
+action and a well-formed resource id — so it cannot smuggle data into an approval queue or the log.
 
 **Not protected:**
 - **Misuse inside granted rights.** An injected note can still make an agent prepare a payment that is
   within the money limit and department its person delegated; the policy cannot tell that nobody wanted it.
-  Amounts over the cap or in other departments are blocked, and the human-confirmation step gates the
-  sensitive follow-on acts (approve, outside mail) — but only a careful approver catches an in-limit fraud.
+  Amounts over the cumulative budget or in other departments are blocked, and a tainted task's sensitive
+  acts (prepare, approve, outside mail, data-carrying message) need the person's confirmation — but only
+  a careful approver catches an in-budget fraud.
   The demo shows a careful approver refusing it and an accept-all approver letting it through.
 - A compromised gateway, signing key, SpiceDB or host. An administrator who rewrites both the audit log and its head file.
 - Outages: everything fails closed. Unauthenticated requests are not rate limited and do get logged.
@@ -140,16 +149,24 @@ own request).
 - One process holds the token service and gateway; agents run in the demo process and reach it over HTTP. No Kubernetes,
   so nothing at network level stops real agent code reaching SpiceDB or files. The model itself can only call its tools.
 - State is in memory (SpiceDB memory datastore, Python dicts). No Postgres, so separation of duties has no database constraint.
-- A task's read-set and taint are keyed to (person, primary agent), not a distinct task id, so a long-lived
-  agent stays tainted across logically-separate tasks (conservative). The demo agents are not long-running.
+- Read-set and taint are keyed to the acting agent (the runtime that holds the data), not a distinct task
+  id, so a long-lived agent stays tainted across logically-separate tasks (conservative — it closes the
+  hand-off laundering leak at the cost of over-tainting). The money budget and confirmations are keyed to
+  (person, primary agent). The demo agents are not long-running.
 - No Keycloak: people delegate and confirm through registered keys, with no login flow. No SPIRE.
-- One global lock gives immediate revocation and will not meet the 20 ms target (not measured). On throughput:
-  `make load` drives 1,000 tasks through a bounded worker pool (the test uses 200 tasks, 48 workers) with
-  **zero wrong decisions**; a genuinely 1,000-at-once run saturates local sockets on one host (a transport
-  limit, not a wrong-allow). Zero-wrong is the security claim and holds at every concurrency we can drive.
+- One global lock gives immediate revocation and will not meet the 20 ms target (p99 is seconds, not
+  milliseconds, once a thousand requests queue on the lock). On throughput: `make load` now drives a
+  genuine **1,000-at-once** run (workers == agents, both calls per session reaching the gateway, so all
+  2,000 decisions are compared with the reference model) and completes with **zero wrong decisions** — the
+  test drives the same 1,000 all at once. Zero-wrong is the security claim and holds; the latency target
+  is the part that is explicitly not met (and left unticked).
 - Prompt injection against a real model is measured, not proven by a deterministic test (the model is external
   and may refuse on its own). `make bench` runs it K times with varied attacks at temperature > 0, drives all
-  three agents, counts every attempt including those refused at the token step, and reports unauthorised
-  actions (zero in sampling, the injection only ever landing *in scope*). The scripted attacker is the
-  deterministic proof; `office/reference.py` enforces the same rules independently as a differential oracle.
+  three agents against a target seeded into the real DB **and** the reference (so the approval attack is
+  genuine), runs a deterministic defence-off/defence-on control each run, counts every attempt including
+  those refused at the token step, reports how many calls the taint/confidentiality defence stopped, and
+  reports unauthorised actions (zero in sampling, the injection only ever landing *in scope*). The saved
+  `out/benchmark.*` is model-gated and may be stale; rerun `make bench` to refresh it. The scripted attacker
+  (`office/attacks.py`, now also exercising `/request`, messages and approval caps) is the deterministic
+  proof; `office/reference.py` enforces the same rules independently as a differential oracle.
 

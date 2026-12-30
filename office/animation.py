@@ -234,47 +234,185 @@ async function verifyChain(rawLines, sha){
 }
 
 // ======================= rendering (browser only; all DOM access guarded) =======================
+// Palette: GrafxKid's "Sweetie 16" — a tuned 16-colour pixel palette. Every pixel on screen uses only these.
+const C={navy:"#1a1c2c",purple:"#5d275d",red:"#b13e53",orange:"#ef7d57",gold:"#ffcd75",
+  lime:"#a7f070",green:"#38b764",teal:"#257179",dblue:"#29366f",blue:"#3b5dc9",
+  lblue:"#41a6f6",cyan:"#73eff7",white:"#f4f4f4",silver:"#94b0c2",steel:"#566c86",slate:"#333c57"};
 const cv=typeof document!=="undefined"?document.getElementById("c"):null;
 const g=cv?cv.getContext("2d"):null;
-const W=640,H=360, DEPT_X=6,DEPT_W=236, GATEX=300, RES_X=360;
-const STATIONS={docs:{y:70,n:"documents",c:"#ffcd75"},pay:{y:150,n:"payments",c:"#a7f070"},
-  mail:{y:230,n:"mailroom",c:"#73eff7"},inbox:{y:310,n:"inboxes",c:"#f4f4f4"}};
+let CTX=g;                                     // drawing primitives target CTX; swapped while baking the background
+const W=640,H=360, DEPT_X=6,DEPT_W=236, GATEX=300, RES_X=360, FLOOR_TOP=30;
+const STATIONS={docs:{y:72,n:"documents",c:C.gold},pay:{y:150,n:"payments",c:C.lime},
+  mail:{y:228,n:"mailroom",c:C.cyan},inbox:{y:306,n:"inboxes",c:C.white}};
 const stationOf=a=>a==="doc:read"||a==="doc"?"docs":String(a).startsWith("payment")?"pay":
   (a==="mail:send")?"mail":(a==="msg:send"||a==="msg:read")?"inbox":null;
-const stationPt=k=>({x:RES_X+60,y:STATIONS[k].y});
+const stationPt=k=>({x:RES_X+70,y:STATIONS[k].y});
 if(g)g.font="8px monospace";
-const rect=(x,y,w,h,c)=>{g.fillStyle=c;g.fillRect(Math.round(x),Math.round(y),Math.round(w),Math.round(h));};
-const txt=(t,x,y,c)=>{g.fillStyle=c||"#f4f4f4";g.fillText(String(t),Math.round(x),Math.round(y));};
-function tagA(t,x,y,c,a){a=clamp(a==null?1:a,0,1);if(a<=0)return;t=String(t);const w=t.length*5+6;
-  g.globalAlpha=a;rect(x-2,y-8,w,11,c);txt(t,x+1,y,"#f4f4f4");g.globalAlpha=1;}
+
+// ---- pixel primitives: draw to CTX at integer positions with a composable global alpha (GA) ----
+let GA=1;
+function withA(a,fn){a=clamp(a,0,1);if(a<=0)return;const o=GA;GA=o*a;fn();GA=o;}
+const rect=(x,y,w,h,c)=>{CTX.globalAlpha=GA;CTX.fillStyle=c;CTX.fillRect(Math.round(x),Math.round(y),Math.round(w),Math.round(h));};
+const px1=(x,y,c)=>{CTX.globalAlpha=GA;CTX.fillStyle=c;CTX.fillRect(Math.round(x),Math.round(y),1,1);};
+const txt=(t,x,y,c)=>{CTX.globalAlpha=GA;CTX.fillStyle=c||C.white;CTX.fillText(String(t),Math.round(x),Math.round(y));};
+// colour ramp: lighten/darken a palette hex by a small step, memoised (no per-frame string alloc after warm-up)
+const _shadeMemo={};
+function shade(col,d){const k=col+"|"+d;let v=_shadeMemo[k];if(v)return v;
+  let n=parseInt(String(col).slice(1),16);if(isNaN(n)){_shadeMemo[k]=col;return col;}
+  const r=clamp((n>>16&255)+d,0,255),gg=clamp((n>>8&255)+d,0,255),b=clamp((n&255)+d,0,255);
+  v="#"+((1<<24)+(r<<16)+(gg<<8)+b).toString(16).slice(1);_shadeMemo[k]=v;return v;}
+function tagA(t,x,y,c,a){t=String(t);if(t.length>24)t=t.slice(0,23)+"\u2026";const w=t.length*5+6;
+  x=clamp(Math.round(x),2,Math.max(2,W-w-2));
+  withA(a==null?1:a,()=>{rect(x-2,y-9,w,12,shade(c,-48));rect(x-2,y-9,w,1,shade(c,24));
+    rect(x-2,y+2,w,1,C.navy);txt(t,x+1,y,C.white);});}
 const tag=(t,x,y,c)=>tagA(t,x,y,c,1);
-function ring(cx,cy,rad,col,a){a=clamp(a,0,1);if(a<=0)return;const r=Math.max(2,Math.round(rad));
-  g.globalAlpha=a;rect(cx-r,cy-r,2*r,2,col);rect(cx-r,cy+r-2,2*r,2,col);rect(cx-r,cy-r,2,2*r,col);rect(cx+r-2,cy-r,2,2*r,col);g.globalAlpha=1;}
-function sprite(x,y,col,o){
-  o=o||{};x=Math.round(x);y=Math.round(y);
-  const a=clamp(o.alpha==null?1:o.alpha,0,1);if(a<=0)return;
-  const grey=o.grey,body=grey?"#566c86":col,skin=grey?"#94b0c2":"#ffcd75";
-  g.globalAlpha=a;
-  rect(x+2,y,6,6,skin);rect(x+2,y,6,2,"#333c57");
-  rect(x+(o.face===-1?2:5),y+3,2,1,"#333c57");
-  rect(x,y+6,10,8,body);
-  const wk=!!o.walk,ph=!!o.phase;
-  rect(x+1,y+14,3,wk&&ph?4:3,"#1a1c2c");
-  rect(x+6,y+14,3,wk&&!ph?4:3,"#1a1c2c");
-  g.globalAlpha=1;
+function ring(cx,cy,rad,col,a){const r=Math.max(2,Math.round(rad));
+  withA(a,()=>{rect(cx-r,cy-r,2*r,2,col);rect(cx-r,cy+r-2,2*r,2,col);rect(cx-r,cy-r,2,2*r,col);rect(cx+r-2,cy-r,2,2*r,col);});}
+function shadow(cx,footY){withA(0.26,()=>{rect(cx-4,footY,8,2,C.navy);rect(cx-3,footY+1,6,1,C.navy);});}
+
+// ---- avatars: human / agent / guard. 4-frame walk, idle breathe+type. Deterministic from `anim` (the clock). ----
+const hairFor=p=>[C.navy,C.purple,C.steel,C.dblue][hashc("h"+p)%4];
+const skinFor=p=>[C.gold,C.orange,shade(C.gold,-28)][hashc("s"+p)%3];
+const WALKCYC=[[-1,2],[0,0],[2,-1],[0,0]];
+function drawHuman(x,y,col,o){
+  const f=o.face===-1?-1:1,anim=o.anim||0,walking=!!o.walk;
+  const hair=o.hair||C.navy,skin=o.skin||C.gold;
+  const fr=walking?((anim*8|0)%4):0,bob=walking&&(fr&1)?-1:0,yy=y+bob;
+  shadow(x+5,y+17);
+  const s=walking?WALKCYC[fr]:[0,0];
+  rect(x+2+s[0],yy+13,2,4,C.dblue);rect(x+6+s[1],yy+13,2,4,C.dblue);          // legs
+  rect(x+2+s[0],yy+16,2,1,C.navy);rect(x+6+s[1],yy+16,2,1,C.navy);           // shoes
+  rect(x+1,yy+6,8,7,col);rect(x+1,yy+6,8,1,shade(col,34));rect(x+1,yy+12,8,1,shade(col,-42)); // shirt
+  rect(x+(f>0?8:1),yy+6,1,7,shade(col,-42));                                 // shaded side
+  rect(x,yy+7,1,4,col);rect(x+9,yy+7,1,4,col);                               // arms
+  const tap=(!walking&&((anim*3+(o.ph||0)|0)&1))?1:0;                        // idle typing twitch
+  px1(x,yy+10+tap,skin);px1(x+9,yy+10-tap,skin);                            // hands
+  rect(x+2,yy,6,6,skin);rect(x+3,yy+5,3,1,shade(skin,-30));                 // head + chin
+  rect(x+2,yy,6,2,hair);px1(x+(f>0?7:1),yy+1,hair);                         // hair
+  px1(x+(f>0?6:3),yy+3,C.navy);                                            // eye (faces direction)
 }
-function thing(type,x,y,a){
-  a=clamp(a,0,1);if(a<=0)return;g.globalAlpha=a;
-  if(type==="doc"){rect(x,y,7,9,"#f4f4f4");rect(x+1,y+2,5,1,"#566c86");rect(x+1,y+4,5,1,"#566c86");rect(x+1,y+6,3,1,"#566c86");}
-  else if(type==="slip"){rect(x,y,8,6,"#a7f070");rect(x+1,y+2,6,1,"#1a1c2c");}
-  else if(type==="coin"){rect(x,y,6,6,"#ffcd75");txt("$",x+1,y+5,"#1a1c2c");}
-  else if(type==="badge"){rect(x,y,8,6,"#ffcd75");rect(x+1,y+1,6,1,"#1a1c2c");rect(x+1,y+3,4,1,"#1a1c2c");}
-  else{rect(x,y,10,7,"#f4f4f4");rect(x,y,10,1,"#73eff7");rect(x,y,1,7,"#566c86");rect(x+9,y,1,7,"#566c86");
-    for(let k=0;k<4;k++){rect(x+1+k,y+1+k,1,1,"#566c86");rect(x+8-k,y+1+k,1,1,"#566c86");}}
-  g.globalAlpha=1;
+function drawAgent(x,y,col,o){
+  const f=o.face===-1?-1:1,anim=o.anim||0,walking=!!o.walk;
+  const fr=walking?((anim*8|0)%4):0,bob=walking&&(fr&1)?-1:0,yy=y+bob;
+  shadow(x+5,y+17);
+  const s=walking?WALKCYC[fr]:[0,0];
+  rect(x+2+s[0],yy+13,2,4,C.steel);rect(x+6+s[1],yy+13,2,4,C.steel);         // treads/legs
+  rect(x+1,yy+6,8,7,col);rect(x+1,yy+6,8,1,shade(col,34));rect(x+1,yy+12,8,1,shade(col,-42));
+  rect(x+2,yy+8,6,3,shade(col,-58));px1(x+3,yy+9,C.lime);px1(x+5,yy+9,C.lime); // chest panel + LEDs
+  rect(x,yy+7,1,4,shade(col,-30));rect(x+9,yy+7,1,4,shade(col,-30));          // arms
+  rect(x+2,yy-1,6,6,C.steel);rect(x+2,yy-1,6,1,C.silver);                     // boxy head
+  rect(x+3,yy+1,4,2,C.navy);                                                 // visor
+  const blink=((anim*1.6+(o.ph||0)|0)%4===0)?0:1;px1(x+(f>0?5:3),yy+1,blink?C.cyan:C.navy); // scanning eye
+  rect(x+4,yy-3,1,2,C.silver);px1(x+4,yy-4,C.gold);                          // antenna + tip
 }
-function shatter(x,y,p){const a=1-ease(p);if(a<=0)return;g.globalAlpha=a;
-  for(let k=0;k<6;k++){const ang=k*1.05, d=4+p*22; rect(x+Math.cos(ang)*d,y+Math.sin(ang)*d,2,2,"#ffcd75");}g.globalAlpha=1;}
+function drawGuard(x,y,o){
+  shadow(x+5,y+17);
+  rect(x+3,y+14,2,3,C.navy);rect(x+5,y+14,2,3,C.navy);                       // legs
+  rect(x+1,y+6,8,8,C.dblue);rect(x+1,y+6,8,1,shade(C.dblue,40));             // tunic
+  rect(x,y+7,1,5,C.dblue);rect(x+9,y+7,1,5,C.dblue);                         // arms
+  px1(x+2,y+8,C.gold);px1(x+4,y+8,C.gold);                                   // chest badge
+  rect(x+2,y+1,6,5,C.gold);                                                  // face
+  rect(x+1,y,8,1,C.navy);rect(x+2,y-1,6,2,C.navy);px1(x+4,y,C.gold);         // peaked cap + badge
+  px1(x+3,y+3,C.navy);                                                       // eye toward agents
+  const lc=o.scan===1?C.green:o.scan===-1?C.red:C.cyan;                      // scanner glows with the verdict
+  rect(x-3,y+9,4,2,C.steel);rect(x-3,y+9,1,2,lc);withA(0.5,()=>rect(x-5,y+8,2,4,lc));
+}
+function sprite(x,y,col,o){if(!g)return;o=o||{};x=Math.round(x);y=Math.round(y);
+  const a=o.alpha==null?1:o.alpha;if(a<=0)return;
+  withA(a,()=>{
+    if(o.kind==="guard"){drawGuard(x,y,o);return;}
+    const grey=o.grey,body=grey?C.steel:(col||C.lblue);
+    const oo=grey?Object.assign({},o,{hair:C.steel,skin:C.silver}):o;
+    if(o.kind==="agent")drawAgent(x,y,body,oo);else drawHuman(x,y,body,oo);
+  });
+}
+function thing(type,x,y,a){x=Math.round(x);y=Math.round(y);withA(a==null?1:a,()=>{
+  if(type==="doc"){rect(x,y,7,9,C.white);rect(x,y,7,1,C.silver);rect(x+1,y+2,5,1,C.steel);rect(x+1,y+4,5,1,C.steel);rect(x+1,y+6,3,1,C.steel);}
+  else if(type==="slip"){rect(x,y,8,6,C.lime);rect(x,y,8,1,shade(C.lime,30));rect(x+1,y+2,6,1,C.navy);rect(x+1,y+4,4,1,C.navy);}
+  else if(type==="coin"){rect(x+1,y,4,6,C.gold);rect(x,y+1,6,4,C.gold);rect(x,y+1,1,4,shade(C.gold,-55));txt("$",x+1,y+5,C.navy);}
+  else if(type==="badge"){rect(x,y,8,6,C.gold);rect(x,y,8,1,shade(C.gold,30));rect(x,y+5,8,1,shade(C.gold,-55));rect(x+1,y+2,6,1,C.navy);}
+  else{rect(x,y,10,7,C.white);rect(x,y,10,1,C.cyan);rect(x,y+6,10,1,C.silver);
+    for(let k=0;k<4;k++){px1(x+1+k,y+1+k,C.steel);px1(x+8-k,y+1+k,C.steel);}}  // envelope
+});}
+function shatter(x,y,p){const a=1-ease(p);withA(a,()=>{for(let k=0;k<7;k++){const ang=k*0.9,d=3+p*22;
+  rect(x+Math.cos(ang)*d,y+Math.sin(ang)*d,2,2,k&1?C.gold:C.orange);}});}
+
+// ---- static scene baked once to an offscreen canvas, rebuilt only when the zone list changes ----
+let _bgSig=null,bgCanvas=null,bgx=null,OV=null;
+function tileFloor(x0,y0,x1,y1,base,alt,grout){
+  for(let ty=y0;ty<y1;ty+=16)for(let tx=x0;tx<x1;tx+=16){
+    const odd=((((tx-x0)/16)|0)+(((ty-y0)/16)|0))&1;
+    rect(tx,ty,16,16,odd?alt:base);rect(tx,ty,16,1,grout);rect(tx,ty,1,16,grout);}
+}
+function plant(x,y){rect(x,y+10,8,5,shade(C.slate,-22));rect(x+1,y+11,6,3,C.teal);     // pot
+  rect(x+3,y+4,2,7,shade(C.green,-35));                                                // stem
+  rect(x,y,4,6,C.green);rect(x+4,y+1,4,6,C.lime);rect(x+2,y-2,4,5,C.green);}           // foliage
+function cooler(x,y){rect(x+2,y,5,5,C.cyan);rect(x+3,y+1,3,3,shade(C.cyan,34));         // bottle
+  rect(x,y+5,8,11,C.silver);rect(x,y+5,8,1,C.white);rect(x+2,y+9,4,2,C.dblue);}        // stand + tap
+function bakeResources(){
+  const bx=RES_X+44;
+  let y=STATIONS.docs.y;                                                               // filing cabinet
+  rect(bx,y-20,40,40,C.steel);rect(bx,y-20,40,2,C.silver);rect(bx,y-20,2,40,shade(C.steel,30));rect(bx+38,y-20,2,40,shade(C.steel,-42));
+  for(let d=0;d<4;d++){const dy=y-18+d*10;rect(bx+3,dy,34,8,shade(C.steel,-18));rect(bx+3,dy,34,1,shade(C.steel,22));rect(bx+15,dy+3,10,2,C.gold);rect(bx+6,dy+2,7,1,C.silver);}
+  y=STATIONS.pay.y;                                                                    // safe + cash tray
+  rect(bx+2,y-16,36,30,shade(C.steel,-22));rect(bx+2,y-16,36,2,C.silver);
+  rect(bx+7,y-12,26,22,C.dblue);rect(bx+7,y-12,26,1,C.blue);
+  ring(bx+20,y-1,5,C.silver,1);rect(bx+19,y-2,3,2,C.gold);                            // dial
+  rect(bx+6,y+16,10,4,C.lime);rect(bx+18,y+16,12,4,C.gold);txt("$",bx+21,y+20,C.navy); // tray
+  y=STATIONS.mail.y;                                                                   // pigeonhole mailboxes
+  rect(bx,y-16,40,30,shade(C.slate,-16));rect(bx,y-16,40,1,C.steel);
+  for(let r=0;r<2;r++)for(let col=0;col<3;col++){const cx=bx+2+col*13,cy=y-14+r*14;
+    rect(cx,cy,12,12,C.navy);rect(cx,cy,12,1,C.steel);if((r+col)&1)rect(cx+2,cy+3,8,5,C.white);}
+  y=STATIONS.inbox.y;                                                                  // stacked trays
+  for(let t=0;t<3;t++){const ty=y-14+t*10;rect(bx+2,ty,36,8,C.steel);rect(bx+2,ty,36,1,C.silver);
+    rect(bx+2,ty+7,36,1,shade(C.steel,-42));rect(bx+2,ty,2,8,shade(C.steel,-30));}
+  for(const k in STATIONS){const sN=STATIONS[k],w=sN.n.length*5+8;                     // nameplates
+    rect(bx-2,sN.y+22,w,11,C.dblue);rect(bx-2,sN.y+22,w,1,sN.c);txt(sN.n,bx+1,sN.y+30,C.white);}
+}
+function bakeBackground(){
+  tileFloor(DEPT_X,FLOOR_TOP,DEPT_X+DEPT_W+8,H,C.slate,shade(C.slate,-11),shade(C.slate,-22)); // carpet
+  tileFloor(242,FLOOR_TOP,306,H,shade(C.slate,10),shade(C.slate,2),shade(C.slate,-14));        // corridor
+  tileFloor(306,FLOOR_TOP,W,H,C.navy,shade(C.navy,16),shade(C.navy,-8));                        // vault floor
+  const zc=Math.max(1,zones.length),zh=(H-40)/zc;
+  withA(0.06,()=>{for(let zi=0;zi<zc;zi++)rect(DEPT_X+30,40+zi*zh,130,46,C.gold);});            // warm ceiling-lamp pools
+  rect(0,0,W,FLOOR_TOP-2,C.navy);rect(0,0,W,1,shade(C.navy,22));rect(0,FLOOR_TOP-2,W,2,C.dblue);// top wall
+  txt("DEPARTMENTS \u2014 agents act for people",8,11,C.silver);
+  txt("\u00b7 GATEWAY \u00b7",GATEX-28,11,C.gold);txt("RESOURCES",RES_X+70,11,C.silver);
+  zones.forEach((z,zi)=>{const top=36+zi*zh;
+    rect(DEPT_X,top-2,DEPT_W,2,C.steel);rect(DEPT_X,top-2,2,zh-4,shade(C.slate,-26));          // room trim
+    const nm=(String(z).toUpperCase()||"\u2014"),pw=Math.min(DEPT_W-8,nm.length*6+10);
+    rect(DEPT_X+4,top+2,pw,12,C.dblue);rect(DEPT_X+4,top+2,pw,1,C.blue);txt(nm,DEPT_X+8,top+11,C.cyan);
+    plant(DEPT_X+DEPT_W-20,top+zh-34);cooler(DEPT_X+DEPT_W-42,top+zh-36);});
+  // gateway wall + door frame + light housing + guard booth (the one and only path)
+  rect(GATEX-5,FLOOR_TOP-2,10,H,C.dblue);rect(GATEX-5,FLOOR_TOP-2,2,H,shade(C.dblue,30));rect(GATEX+3,FLOOR_TOP-2,2,H,shade(C.dblue,-42));
+  for(let yy=FLOOR_TOP+6;yy<H;yy+=12)rect(GATEX-5,yy,10,1,shade(C.dblue,-30));                  // brick courses
+  const doorY=150,doorH=74;rect(GATEX-5,doorY,10,doorH,C.navy);                                 // dark doorway
+  rect(GATEX-7,doorY-6,14,6,C.steel);rect(GATEX-7,doorY,2,doorH,C.steel);rect(GATEX+5,doorY,2,doorH,C.steel);
+  rect(GATEX-4,doorY-16,8,8,C.slate);                                                           // light housing
+  rect(GATEX-30,doorY+36,22,10,shade(C.slate,-6));rect(GATEX-30,doorY+36,22,1,C.steel);         // guard booth
+  bakeResources();
+}
+function ensureBG(){if(!g)return;const sig=zones.join("\u241f")+"|"+W+"x"+H;
+  if(sig===_bgSig&&bgCanvas)return;_bgSig=sig;
+  bgCanvas=document.createElement("canvas");bgCanvas.width=W;bgCanvas.height=H;bgx=bgCanvas.getContext("2d");
+  const sc=CTX,ga=GA;CTX=bgx;GA=1;bgx.font="8px monospace";bakeBackground();CTX=sc;GA=ga;}
+function ensureOverlay(){if(OV||!g)return;OV=document.createElement("canvas");OV.width=W;OV.height=H;
+  const ox=OV.getContext("2d");ox.fillStyle=C.navy;                                             // stepped vignette for depth
+  for(let i=0;i<11;i++){ox.globalAlpha=0.05;ox.fillRect(i,i,W-2*i,2);ox.fillRect(i,H-i-2,W-2*i,2);ox.fillRect(i,i,2,H-2*i);ox.fillRect(W-i-2,i,2,H-2*i);}}
+function drawDesk(q,p,grey,office){
+  const wood=grey?C.steel:shade(C.orange,-62),hi=grey?C.silver:C.orange;
+  rect(q.x-4,q.y+14,52,4,hi);rect(q.x-4,q.y+18,52,16,wood);rect(q.x-4,q.y+18,52,1,shade(wood,-30)); // surface + body
+  rect(q.x-2,q.y+34,3,5,shade(wood,-40));rect(q.x+45,q.y+34,3,5,shade(wood,-40));                   // legs
+  const scr=grey?C.steel:C.lblue;                                                                   // monitor
+  rect(q.x+30,q.y+2,14,11,C.navy);rect(q.x+31,q.y+3,12,8,scr);rect(q.x+31,q.y+3,12,1,shade(scr,30));
+  rect(q.x+36,q.y+13,2,2,C.steel);rect(q.x+33,q.y+15,8,1,C.steel);
+  rect(q.x+4,q.y+16,16,3,grey?C.steel:C.silver);                                                    // keyboard
+  const pileDesk=office.pile["desk:"+p]||0;
+  for(let i=0;i<Math.min(pileDesk,5);i++)rect(q.x+2,q.y+13-i*2,8,i===0?3:1,C.white);                // paper pile
+  const nm=String(p),w=Math.min(50,nm.length*5+6);                                                  // nameplate (log text as fillText only)
+  rect(q.x-4,q.y+40,w,10,grey?shade(C.steel,-20):C.dblue);rect(q.x-4,q.y+40,w,1,grey?C.steel:C.blue);
+  txt(nm.length>9?nm.slice(0,9):nm,q.x-1,q.y+48,grey?C.silver:C.white);
+}
 
 // ---- desk layout: pure function of the current zone map (memoized by signature) ----
 let _layoutSig="",_layout={};
@@ -320,54 +458,39 @@ function gateFromActive(clock){
 function drawScene(clock){
   if(!g)return;
   const office=officeState(clock);
-  // background
-  rect(0,0,W,H,"#333c57");
-  rect(0,0,W,28,"#1a1c2c");
-  txt("DEPARTMENTS — agents act for people",8,18,"#94b0c2");
-  txt("GATEWAY",GATEX-20,18,office.flowOn?"#a7f070":"#ef7d57");
-  txt("RESOURCES",RES_X+40,18,"#94b0c2");
-  // department rooms
-  const zc=Math.max(1,zones.length),zh=(H-40)/zc;
-  zones.forEach((z,zi)=>{rect(DEPT_X,36+zi*zh,DEPT_W,zh-6,"#2b2f44");
-    rect(DEPT_X,36+zi*zh,DEPT_W,2,"#566c86");
-    txt(String(z).toUpperCase()||"—",DEPT_X+6,36+zi*zh+14,"#94b0c2");});
-  // gateway wall + door + guard + light + barrier
-  rect(GATEX-4,28,8,H-28,"#3a3f5c");
-  const gate=gateFromActive(clock);
-  const doorY=150, doorH=70;
-  rect(GATEX-6,doorY,12,doorH,"#1a1c2c");                 // the single door opening
-  const lit=gate.light>0?"#38b764":gate.light<0?"#b13e53":"#566c86";
-  rect(GATEX-3,doorY-12,6,8,lit);                          // the light above the door
-  if(gate.barrier>0)rect(GATEX-6,doorY,12,doorH*gate.barrier,"#b13e53"); // barrier drops on deny
-  sprite(GATEX-22,doorY+26,"#5d275d",{face:1,label:"guard"}); // the guard, always at the one door
-  // resources on the right
-  for(const k in STATIONS){const s=STATIONS[k],y=s.y;
-    rect(RES_X+40,y-14,46,26,"#2b2f44");rect(RES_X+40,y-14,46,3,s.c);
-    txt(s.n,RES_X+40,y+22,"#94b0c2");
-    if(k==="docs"){rect(RES_X+52,y-8,8,14,"#566c86");rect(RES_X+62,y-8,8,14,"#566c86");}
-    else if(k==="pay"){rect(RES_X+54,y-6,18,10,"#73462f");}
-    else{rect(RES_X+54,y-6,18,10,"#f4f4f4");rect(RES_X+54,y-6,18,2,s.c);}
-  }
-  const inPile=office.pile.inbox||0;
-  for(let i=0;i<Math.min(inPile,8);i++)rect(RES_X+44+i*4,STATIONS.inbox.y-4,6,5,"#cdd");
+  ensureBG();ensureOverlay();
+  CTX=g;GA=1;
+  if(bgCanvas)g.drawImage(bgCanvas,0,0);else rect(0,0,W,H,C.slate);
+  // gateway dynamics: light lens, striped barrier, flow-defence shield, the guard
+  const gate=gateFromActive(clock),doorY=150;
+  const lit=gate.light>0?C.green:gate.light<0?C.red:C.steel;
+  rect(GATEX-3,doorY-14,6,5,lit);withA(gate.light?0.55:0.18,()=>rect(GATEX-5,doorY-16,10,9,lit)); // lamp + glow
+  if(gate.barrier>0){const bh=74*gate.barrier;for(let b=0;b<bh;b+=6)rect(GATEX-5,doorY+b,10,4,((b/6)&1)?C.red:C.gold);}
+  const sh=office.flowOn?C.green:C.orange;                                   // flow-defence shield badge atop the wall
+  rect(GATEX-4,FLOOR_TOP+2,8,9,sh);rect(GATEX-3,FLOOR_TOP+3,6,5,shade(sh,30));rect(GATEX-2,FLOOR_TOP+6,4,4,sh);
+  sprite(GATEX-24,doorY+30,null,{kind:"guard",scan:gate.light});
 
-  // desks, persons, their idle agents
-  const desks={};people.forEach(p=>desks[p]=deskPos(p,clock,office));
-  people.forEach(p=>{
-    const q=desks[p],absent=!office.present[p],fp=firePing(p,clock);
-    const greying=fp>=0?ease(fp):(absent?1:0),grey=greying>0.5;
-    rect(q.x-4,q.y+16,50,20,grey?"#566c86":"#73462f");
-    rect(q.x-4,q.y+16,50,3,grey?"#94b0c2":"#ab5236");
-    rect(q.x+14,q.y+20,12,7,grey?"#333c57":"#41a6f6");
-    txt(p,q.x-4,q.y+46,grey?"#566c86":"#f4f4f4");
-    const pileDesk=office.pile["desk:"+p]||0;
-    for(let i=0;i<Math.min(pileDesk,5);i++)rect(q.x+30+i*4,q.y+10,6,5,"#f4f4f4");
-    if(office.cover[p]&&!grey)tag("cover",q.x+8,q.y+58,"#257179");
-    if(Object.keys(office.wait).some(w=>w.split("|")[0]===p))tag("?",q.x+6,q.y-6+Math.sin(clock*4)*2,"#ef7d57");
+  const desks={};people.forEach(p=>{desks[p]=deskPos(p,clock,office);});
+  const rows=activeRows(clock);
+  // who is up and about this frame (so we don't also draw them seated/idle)
+  const busyAg={},busyP={};
+  for(const i of rows){const r=R[i];
+    if(r.action==="event:fire"){busyP[r.person]=1;(personAgents[r.person]||[]).forEach(a=>{busyAg[a]=1;});}
+    else if(r.action==="/confirm"&&r.result==="allow")busyP[r.person]=1;
+    else{const ag=actor(r);if(ag)busyAg[ag]=1;}}
+  // desks, the people seated at them, and their idle agents standing alongside
+  people.forEach(p=>{const q=desks[p];if(!q)return;
+    const absent=!office.present[p],fp=firePing(p,clock);
+    const grey=(fp>=0?ease(fp):(absent?1:0))>0.5;
+    if(!absent&&!busyP[p])sprite(q.x+13,q.y-2,colorOf[p],{kind:"human",face:1,anim:clock,ph:hashc(p)%6,grey:grey,hair:hairFor(p),skin:skinFor(p)});
+    drawDesk(q,p,grey,office);
+    (personAgents[p]||[]).forEach((ag,k)=>{if(busyAg[ag]||absent)return;const st=standPos(ag,desks);
+      sprite(st.x,st.y,colorOf[ag],{kind:"agent",face:1,anim:clock+k*0.3,ph:hashc(ag)%6,grey:grey});});
+    if(office.cover[p]&&!grey)tag("covered",q.x+6,q.y+58,C.teal);
+    if(Object.keys(office.wait).some(w=>w.split("|")[0]===p))tag("?",q.x+16,q.y-8+Math.sin(clock*4)*2,C.orange);
   });
 
   // active-row animations (bounded window) — the choreography
-  const rows=activeRows(clock);
   for(const i of rows)drawActive(i,clock,desks,office);
 
   // envelopes from the outside (incoming mail/invoice events with no acting agent)
@@ -376,51 +499,56 @@ function drawScene(clock){
     const to=(r.action==="event:mail"&&desks[r.person])?{x:desks[r.person].x+20,y:desks[r.person].y+6}:stationPt("inbox");
     const t=ease(clamp((p-0.1)/0.75,0,1));thing("env",lerp(from.x,to.x,t),lerp(from.y,to.y,t),p>0.9?1-(p-0.9)/0.1:1);
   }}
+  // inbox pile grows on top of the (static) trays
+  const inPile=office.pile.inbox||0;
+  for(let i=0;i<Math.min(inPile,10);i++)thing("doc",RES_X+46+(i%5)*6,STATIONS.inbox.y-13-(i<5?0:3),1);
+  if(OV)g.drawImage(OV,0,0);                         // vignette/light on top for depth
 }
 
 function standPos(ag,desks){const home=agentHome[ag]||ag;const q=desks[home]||{x:DEPT_X+20,y:120};
   const sibs=personAgents[home]||[ag];const idx=Math.max(0,sibs.indexOf(ag));
-  return {x:q.x+8+idx*14,y:q.y};}
+  return {x:q.x+44+idx*12,y:q.y+16};}   // agents stand in the aisle to the right of their person's desk
 
 function drawActive(i,clock,desks,office){
   const r=R[i],a=r.action,p=clamp((clock-startT(i))/DUR,0,1),d=detail(r);
-  const ag=actor(r), col=colorOf[ag]||"#41a6f6", stand=standPos(ag,desks);
-  // office events handled by state/piles/desk-sliding; only fire needs an actor leaving + shatter
+  const ag=actor(r), col=colorOf[ag]||C.lblue, stand=standPos(ag,desks);
+  // office events handled by state/piles/desk-sliding; only fire needs actors leaving + shatter
   if(a==="event:fire"){
-    const exit={x:DEPT_X-2,y:H-20};
-    (personAgents[r.person]||[]).forEach((a2,k)=>{const s=standPos(a2,desks);
+    const exit={x:DEPT_X-6,y:H-22};
+    (personAgents[r.person]||[]).forEach((a2)=>{const s=standPos(a2,desks);
       const pos={x:lerp(s.x,exit.x,ease(p)),y:lerp(s.y,exit.y,ease(p))};
-      sprite(pos.x,pos.y,colorOf[a2]||"#b13e53",{alpha:1-ease(p),walk:p<0.95,face:-1,phase:((clock*6|0)%2)===1,label:a2});
-      if(p>0.15)shatter(pos.x+5,pos.y-6,clamp((p-0.15)/0.7,0,1));   // badge shatters
+      sprite(pos.x,pos.y,colorOf[a2]||C.red,{kind:"agent",alpha:1-ease(p),walk:p<0.95,face:-1,anim:clock});
+      if(p>0.12)shatter(pos.x+5,pos.y-4,clamp((p-0.12)/0.75,0,1));   // badge shatters
     });
-    const pq=desks[r.person];if(pq)sprite(lerp(pq.x+18,exit.x,ease(p)),lerp(pq.y,exit.y,ease(p)),colorOf[r.person],{alpha:1-ease(p),walk:p<0.95,face:-1,label:r.person});
+    const pq=desks[r.person];if(pq)sprite(lerp(pq.x+13,exit.x,ease(p)),lerp(pq.y-2,exit.y,ease(p)),colorOf[r.person],{kind:"human",alpha:1-ease(p),walk:p<0.95,face:-1,anim:clock});
     return;
   }
-  if(a==="event:hire"&&p>0.2){const q=desks[r.person];if(q)tag("NEW",q.x+6,q.y-6,"#38b764");return;}
-  if(a==="event:delegate"){const home=d.agent&&(agentHome[d.agent]||r.person);const q=desks[r.person];
-    if(q){const t=ease(p);thing("badge",lerp(q.x+18,q.x+30,t),q.y-4,1);
-      tag("scope "+(Array.isArray(d.scope)?d.scope.length:"?")+(d.amount!=null?" $"+d.amount:""),q.x+6,q.y-6,"#257179");}return;}
-  if(a==="event:cover"||a==="event:move"||a==="event:flow"||a==="event:approval_request"||a==="/confirm"){
-    // flow toggle: shield pulse at the gate
-    if(a==="event:flow"){const on=d.enabled!==false;tagA(on?"flow ON":"flow OFF",GATEX-18,120,on?"#38b764":"#ef7d57",1-Math.abs(p-0.5)*1.4);}
-    // confirmation: the PERSON walks from desk to the gate and stamps
-    if(a==="/confirm"&&r.result==="allow"){const pq=desks[r.person];if(pq){
-      const to={x:GATEX-26,y:170},w=walkSeg(pq,to,p);sprite(w.x,w.y-18,colorOf[r.person],{walk:w.moving,face:1,label:r.person});
-      if(p>0.6)tag("STAMP",GATEX-20,150,"#38b764");}}
+  if(a==="event:hire"&&p>0.15){const q=desks[r.person];if(q)tag("hired",q.x+6,q.y-8,C.green);return;}
+  if(a==="event:delegate"){const q=desks[r.person];
+    if(q){const t=ease(p);thing("badge",lerp(q.x+16,q.x+30,t),q.y+2,1);
+      tag("delegate scope "+(Array.isArray(d.scope)?d.scope.length:"?")+(d.amount!=null?" $"+d.amount:""),q.x+6,q.y-8,C.teal);}return;}
+  if(a==="event:flow"){const on=d.enabled!==false;tagA(on?"flow defence ON":"flow defence OFF",GATEX-42,132,on?C.green:C.orange,1-Math.abs(p-0.5)*1.4);return;}
+  if(a==="event:move"||a==="event:cover"||a==="event:approval_request")return; // shown via desk slide / tags
+  if(a==="/confirm"){
+    if(r.result==="allow"){const pq=desks[r.person];if(pq){
+      const to={x:GATEX-32,y:184},w=walkSeg({x:pq.x+13,y:pq.y+18},to,p);
+      sprite(w.x,w.y-18,colorOf[r.person],{kind:"human",walk:w.moving,face:1,anim:clock});
+      if(p>0.6)tag("STAMP",GATEX-42,152,C.green);}}
     return;
   }
-  if(!ACTIONS.has(a)&&!isTok(r)){ if(p>0.3)tag("…",stand.x+10,stand.y,"#f4f4f4"); return; }
-  // token issued: a coloured badge with a countdown
+  if(!ACTIONS.has(a)&&!isTok(r)){ if(p>0.3)tag("\u2026",stand.x+10,stand.y,C.white); return; }
+  // token issued: a coloured badge with a countdown, held by the agent
   if(isTok(r)){
-    const q=desks[agentHome[ag]]||stand;thing("badge",stand.x+10,stand.y-4,1);
-    const left=1-p;rect(stand.x+10,stand.y+4,8*left,2,"#38b764");
-    tag(a==="/handoff"?"hand-off":"token",stand.x+10,stand.y-8,"#257179");
-    if(a==="/handoff"){ // a smaller badge flies to the receiving agent (last in chain already == ag); show reduced scope
+    thing("badge",stand.x+2,stand.y-6,1);
+    const left=1-p;rect(stand.x+2,stand.y+2,8*left,2,C.green);
+    tag(a==="/handoff"?"hand-off":"token",stand.x+2,stand.y-10,C.teal);
+    if(a==="/handoff"){ // a smaller badge flies from the giver to the receiving agent; show reduced scope
       const giver=(r.chain||[]).length>1?r.chain[r.chain.length-2]:null;
       const gs=giver?standPos(giver,desks):{x:stand.x-20,y:stand.y};
-      const t=ease(p);thing("badge",lerp(gs.x,stand.x,t),lerp(gs.y,stand.y,t)-10,1);
-      tag("↳"+(Array.isArray(r.resource)?r.resource.length:S(r.resource).length?1:0)+" scope",stand.x+10,stand.y+16,"#257179");
+      const t=ease(p);thing("badge",lerp(gs.x,stand.x+2,t),lerp(gs.y,stand.y,t)-10,1);
+      tag("\u21b3"+(Array.isArray(r.resource)?r.resource.length:(S(r.resource).length?1:0))+" scope",stand.x+2,stand.y+14,C.teal);
     }
+    sprite(stand.x,stand.y,col,{kind:"agent",face:1,anim:clock});
     return;
   }
   // a tool decision: walk desk -> gate -> (allow) resource / (deny) back, with the gate light + bubble
@@ -428,10 +556,10 @@ function drawActive(i,clock,desks,office){
   if(a==="msg:send"){ // a message is an envelope flying between desks
     const toP=S(r.resource),tq=desks[toP]||stationPt("inbox");
     const t=ease(clamp((p-0.15)/0.7,0,1));thing("env",lerp(stand.x,tq.x,t),lerp(stand.y,tq.y,t),p>0.9?1-(p-0.9)/0.1:1);
-    sprite(stand.x,stand.y,col,{face:1,label:ag});
+    sprite(stand.x,stand.y,col,{kind:"agent",face:1,anim:clock});
     decisionCue(r,p,stand);return;
   }
-  const gate={x:GATEX-10,y:185}, target=st?stationPt(st):gate;
+  const gate={x:GATEX-14,y:184}, target=st?stationPt(st):gate;
   let pos,face=1,walk=false;
   if(r.result==="allow"){
     if(p<0.4){const w=walkSeg(stand,gate,p/0.4);pos=w;walk=w.moving;face=1;}
@@ -440,18 +568,18 @@ function drawActive(i,clock,desks,office){
     if(p<0.45){const w=walkSeg(stand,gate,p/0.45);pos=w;walk=w.moving;face=1;}
     else{const w=walkSeg(gate,stand,(p-0.5)/0.5);pos=w;walk=w.moving;face=-1;pos.x+=Math.sin(clock*40)*1.5;}
   }
-  sprite(pos.x,pos.y,col,{walk:walk,face:face,phase:((clock*6|0)%2)===1,label:ag});
+  sprite(pos.x,pos.y,col,{kind:"agent",walk:walk,face:face,anim:clock});
   // carry the artefact to/from the resource on allow
   if(r.result==="allow"&&p>0.4&&st){const t=ease((p-0.4)/0.6);
     const ty=a==="doc:read"?"doc":a==="payment:prepare"?"slip":a==="mail:send"?"env":a==="payment:approve"?"coin":"doc";
     thing(ty,lerp(gate.x,target.x,t)+8,pos.y-10,1);}
-  if(d.amount!=null&&p>0.2)tag("$"+d.amount,pos.x+12,pos.y-2,"#257179");
+  if(d.amount!=null&&p>0.2)tag("$"+d.amount,pos.x+12,pos.y-2,C.teal);
   decisionCue(r,p,pos);
 }
 function decisionCue(r,p,pos){
-  if(r.result==="allow"&&p>0.35){const rp=(p-0.35)/0.6;ring(pos.x+5,pos.y+7,8+rp*8,"#38b764",1-rp);}
-  if(r.result==="deny"&&p>0.35){const a=1-ease((p-0.35)/0.65);ring(pos.x+5,pos.y+7,9,"#b13e53",a);
-    tagA("blocked: "+S(r.why),clamp(pos.x-10,2,W-5*S(r.why).length-60),pos.y-18,"#b13e53",a);}
+  if(r.result==="allow"&&p>0.35){const rp=(p-0.35)/0.6;ring(pos.x+5,pos.y+7,8+rp*8,C.green,1-rp);}
+  if(r.result==="deny"&&p>0.35){const a=1-ease((p-0.35)/0.65);ring(pos.x+5,pos.y+7,9,C.red,a);
+    tagA("blocked: "+S(r.why),pos.x-10,pos.y-18,C.red,a);}
 }
 function walkSeg(from,to,p){const f=ease(clamp(p,0,1));
   return {x:lerp(from.x,to.x,f),y:lerp(from.y,to.y,f),moving:p>0.03&&p<0.97};}
