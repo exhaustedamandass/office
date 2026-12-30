@@ -34,6 +34,14 @@ class Gateway:
         self.lock = threading.RLock()
 
     # ---- office administration: never exposed over HTTP ----
+    def _log_event(self, kind, person=None, dept=None, why="", **detail):
+        """Record an office event in the same hash chain as every decision. Caller holds self.lock.
+        No secrets or message bodies ever reach here: only names, departments, scopes and caps."""
+        d = {"dept": dept} if dept else {}
+        d.update({k: v for k, v in detail.items() if v is not None})
+        self.audit.record(person=person, chain=[kind], token=None, action=f"event:{kind}",
+                          resource=dept, result="event", why=why or kind, detail=d)
+
     def register(self, agent, public_key, policy):
         self.agents[agent], self.policies[agent] = public_key, set(policy)
 
@@ -43,6 +51,15 @@ class Gateway:
             self.limits[person, agent] = {"amount": amount,
                                           "depts": set(depts) if depts is not None else None,
                                           "expiry": expiry}
+            self._log_event("delegate", person=person, why=f"delegation set for {agent}", agent=agent,
+                            scope=sorted(scope), amount=amount,
+                            depts=sorted(depts) if depts is not None else None,
+                            expiry=round(expiry, 3) if expiry is not None else None)
+
+    def set_flow(self, enabled):
+        with self.lock:
+            self.flow_enabled = bool(enabled)
+            self._log_event("flow", why=f"flow defence {'on' if enabled else 'off'}", enabled=bool(enabled))
 
     def allow_mail(self, person, agent, *recipients):
         with self.lock:
@@ -66,6 +83,7 @@ class Gateway:
         with self.lock:
             self.db.write(("touch", "company:acme", "employee", f"person:{person}"),
                           ("touch", f"department:{dept}", role, f"person:{person}"))
+            self._log_event("hire", person=person, dept=dept, why=f"hired into {dept} as {role}", role=role)
 
     def fire(self, person):
         with self.lock:
@@ -73,16 +91,20 @@ class Gateway:
             self.db.delete_subject("department", person)  # so a rehire starts with nothing
             for key in [k for k in self.delegations if k[0] == person]:
                 del self.delegations[key]
+            self._log_event("fire", person=person, why="fired; their agents and chains stop")
 
     def move(self, person, old, new, role="member"):
         with self.lock:
             gone = [("delete", f"department:{old}", rel, f"person:{person}")
                     for rel in ("member", "manager", "cover") if (old, rel) != (new, role)]
             self.db.write(*gone, ("touch", f"department:{new}", role, f"person:{person}"))
+            self._log_event("move", person=person, dept=new, why=f"moved {old} -> {new}", **{"from": old, "role": role})
 
     def cover(self, person, dept, until):
         with self.lock:
             self.db.write(("touch", f"department:{dept}", "cover", f"person:{person}", until))
+            self._log_event("cover", person=person, dept=dept, why=f"holiday cover in {dept}",
+                            until=round(until, 3) if until is not None else None)
 
     def add_document(self, doc, dept, text, external=False):
         with self.lock:

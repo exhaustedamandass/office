@@ -24,12 +24,10 @@ def run_events(world, stop, legit, speed=1.0, rng=None):
         world.event("document", resource="vendor-note-1", why="external vendor note")
 
     def move():
-        world.move("bob", "finance", "hr")
-        world.event("move", person="bob", why="reorg")
+        world.move("bob", "finance", "hr")   # gateway.move now logs event:move itself
 
     def fire():
-        world.fire("carol")
-        world.event("fire", person="carol", why="let go mid-task")
+        world.fire("carol")                  # gateway.fire now logs event:fire itself
 
     timeline = [  # (base delay seconds, action)
         (0.5, invoice(101, "Acme Paper", 1200)),

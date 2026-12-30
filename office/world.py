@@ -49,7 +49,8 @@ class World:
         self.gw.register_person(name, self.keys[name].public_key())
 
     def set_flow(self, enabled):  # the information-flow defence, on both sides, so they still agree
-        self.gw.flow_enabled = self.ref.flow_enabled = enabled
+        self.gw.set_flow(enabled)          # logged in the hash chain as event:flow
+        self.ref.flow_enabled = enabled
 
     def event(self, kind, person=None, resource=None, why=""):
         """Log an office event (invoice arrived, person fired/moved, ...) so the audit replay can show it."""

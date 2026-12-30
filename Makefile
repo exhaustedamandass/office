@@ -22,8 +22,12 @@ living:
 living-nomodel:
 	uv run python -m office.living --no-model
 
-animation:
-	uv run python -m office.animation       # out/audit.jsonl -> out/animation.html (pixel replay)
+replay:
+	uv run python -m office.animation in=out/audit.jsonl out=out/replay.html   # pixel replay of the latest run
+	uv run python -c "import webbrowser,pathlib;webbrowser.open(pathlib.Path('out/replay.html').resolve().as_uri())"
+
+injection-demo:
+	uv run python -m office.injection_demo   # -> out/injection-demo.{jsonl,html}; record ~30s for the README clip
 
 mutation:
 	uv run mutmut run

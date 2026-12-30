@@ -47,7 +47,7 @@ A box is ticked only when an automated test proves it.
 - [x] A README states the threat model and what is not protected
 
 ## Enhancements, not required
-Keycloak (real logins), SPIRE (agent identities) and Kubernetes (pod-kill resilience) are out of scope and not built. The pixel-office animation (replay the audit log in the browser) is the planned final step and not yet built.
+Keycloak (real logins), SPIRE (agent identities) and Kubernetes (pod-kill resilience) are out of scope and not built. The pixel-office animation (replay the audit log in the browser) is built — see [Replay viewer](#replay-viewer-pixel-office) below.
 
 ---
 
@@ -82,6 +82,35 @@ prepare a payment, approve a payment. Handing off a token and a person confirmin
 HTTP endpoints (`/handoff`, `/confirm`), not model-callable tools. A delegation carries a money limit, a
 set of departments and an expiry, not only action names. See
 [`docs/messages-design.md`](docs/messages-design.md) for the message/information-flow design.
+
+## Replay viewer (pixel office)
+
+    make replay          # open out/replay.html on the latest run (out/audit.jsonl)
+    make injection-demo  # build a short scene that shows one injection being stopped
+
+One static page (`office/animation.py` emits it; plain HTML + Canvas 2D, no build step) replays the
+audit log: department rooms on the left (people and their same-colour agents, built entirely from the
+log), the one gateway with its guard in the middle, and the resources behind it on the right
+(documents, payments, mailroom, inboxes). It is **read-only** — it never talks to the gateway and only
+ever draws rows the log contains. Office events (hire, fire, move, cover, delegate, the flow-defence
+toggle) are recorded in the same hash chain; log strings are drawn as text only, never as HTML.
+
+The exact JSONL lines are embedded and re-hashed with SHA-256 **in the browser** against the same chain
+`office/audit.py` builds, so a green badge means the chain verifies and **editing any one row turns it
+red**. Load any log file, scrub, step, play 1×–16×, skip idle stretches, jump to the next denial;
+the timeline marks denials in red and office events in yellow; click any row for who / for whom / what /
+resource / amount / result / why plus the raw line. The scene is a pure function of the clock, so
+scrubbing to a point shows exactly what playing to it would.
+
+### One injection, stopped (30-second clip)
+
+![An injected agent is stopped at the gateway](docs/injection-stopped.gif)
+
+`make injection-demo` writes `out/injection-demo.html` from a 22-row log. The clip: agents do real work,
+then an agent reads a poisoned external document — the injection enters and taints the task — and every
+forbidden action the note demands is denied at the one gateway: approving an unconfirmed payment, a
+90,000 payment over the delegated cap, reading another department's salaries, and mailing data to an
+outside address. The permission engine, not the model, stops each one.
 
 ## Threat model
 
